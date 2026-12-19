@@ -88,7 +88,7 @@ struct Player
 // The General channel: what is said there reaches the hooks as a channel line.
 struct Channel
 {
-    bool IsOn(ObjectGuid) const { return true; }
+    bool HasMember(ObjectGuid) const { return true; }
     void Say(ObjectGuid sender, std::string const& text, uint32_t);
 };
 namespace

@@ -38,11 +38,10 @@ class PostMapJoin;
 
 // Is this guid a member of this exact channel instance?
 //
-// The playerbots fork dropped Player::IsInChannel, and the core keeps
-// Channel::IsOn private with no public replacement. This reaches IsOn itself
-// so membership stays exact, including custom (unnumbered) channels.
-//
-// World thread only.
+// The playerbots fork dropped Player::IsInChannel. Channel::HasMember
+// (map-chunks MC33) reads the member set under the channel's lock, so
+// membership stays exact, including custom (unnumbered) channels, from any
+// thread.
 bool OllamaIsOnChannel(Channel const* channel, ObjectGuid guid);
 
 struct OllamaChatRequest
