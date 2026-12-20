@@ -165,7 +165,7 @@ struct PlayerbotAI
 // No test routes to a channel: the bridge takes whisper, say, yell and party lines only.
 struct Channel
 {
-    bool IsOn(ObjectGuid) const { return false; }
+    bool HasMember(ObjectGuid) const { return false; }
     void Say(ObjectGuid, std::string const&, uint32_t) {}
 };
 struct ChannelMgr
