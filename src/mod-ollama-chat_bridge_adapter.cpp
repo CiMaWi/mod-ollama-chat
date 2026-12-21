@@ -22,6 +22,8 @@
 #include "PlayerbotMgr.h"
 #include "RecordWords.h"
 #include "SharedDefines.h"
+#include "StarterMgr.h"
+#include "mod-ollama-chat_bridge_starters.h"
 #include "mod-ollama-chat_config.h"
 #include "mod-ollama-chat_dispatch.h"
 #include "mod-ollama-chat_governor.h"
@@ -533,8 +535,13 @@ std::vector<BridgeBinding>::iterator BridgeObserveFresh(OllamaBridge::WorldTicke
 }
 }  // namespace
 
-bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text, bool addressed,
-                  std::string const& scopeKey, OllamaBridge::Watch const* wake)
+namespace
+{
+// A human's line (text), a wake (text and wake) or a starter's cause turn (cause, GR21: not addressed, speech only)
+// on the conversation's binding; opened: the turn's scope when it was submitted.
+bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text,
+                std::string const& cause, bool addressed, std::string const& scopeKey, OllamaBridge::Watch const* wake,
+                OllamaBridge::WorldScope* opened)
 {
     using namespace OllamaBridge;
     DispatchSource origin = DispatchSource::Unsupported;
@@ -555,8 +562,9 @@ bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, s
         default:
             return false;
     }
-    if (text.empty() || text.size() > MaxTextBytes ||
-        ((origin == DispatchSource::Say || origin == DispatchSource::Yell) && !addressed && !wake))
+    std::string const& line = cause.empty() ? text : cause;
+    if (line.empty() || line.size() > MaxTextBytes || (!cause.empty() && (!text.empty() || wake)) ||
+        ((origin == DispatchSource::Say || origin == DispatchSource::Yell) && !addressed && !wake && cause.empty()))
         return false;
     BindingCapture view;
     char const* why = nullptr;
@@ -601,6 +609,10 @@ bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, s
         BridgeErase(it);
         it = g_bridgeBindings.end();
     }
+    // GR21: a cause turn waits for nothing: a conversation that already waits for an answer drops it.
+    if (!cause.empty() && it != g_bridgeBindings.end() &&
+        OllamaDispatch_BridgeWorld().PendingFor(it->view.guard.scope, now))
+        return false;
     if (it != g_bridgeBindings.end())
         BridgeKeep(*it, std::move(view), now);
     else
@@ -619,6 +631,11 @@ bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, s
     it->idleUntil = CaptureDeadline(now, MaxLifetimeMs);
     auto input = it->view.context;
     input.text = text;
+    input.cause = cause;
+    input.speechOnly = !cause.empty();
+    // GR21: nobody spoke; the listener is who hears the bot.
+    if (!cause.empty() && input.observations.size() > 1)
+        input.observations[1] = "The player who hears you is " + speaker->GetName() + ".";
     input.directAddress = addressed;
     // J6e-c: a chain starts at the player's line; a wake carries its watch's origin, depth and condition.
     input.originUnixMs = wake ? wake->originUnixMs : now.unixMs;
@@ -640,8 +657,102 @@ bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, s
     request.source = source;
     request.scopeKey = scopeKey;
     request.directAddress = addressed;
-    return OllamaDispatch_SubmitBridge(std::move(request), it->view.guard.scope, std::move(input), it->view.guard,
-                                       30000);
+    WorldScope const scope = it->view.guard.scope;
+    bool const submitted =
+        OllamaDispatch_SubmitBridge(std::move(request), scope, std::move(input), it->view.guard, 30000);
+    if (submitted && opened)
+        *opened = scope;
+    return submitted;
+}
+
+// GR21, world thread only: each listener's mark, and the scopes of the cause turns not yet answered.
+OllamaStarters::Reader g_starterReader;
+std::vector<OllamaBridge::WorldScope> g_causeTurns;
+
+ChatChannelSourceLocal StarterSource(StarterRules::Scope where)
+{
+    switch (where)
+    {
+        case StarterRules::Scope::Party:
+            return SRC_PARTY_LOCAL;
+        case StarterRules::Scope::Whisper:
+            return SRC_WHISPER_LOCAL;
+        case StarterRules::Scope::Yell:
+            return SRC_YELL_LOCAL;
+        default:
+            return SRC_SAY_LOCAL;
+    }
+}
+
+// The clock StarterMgr stamps its entries with
+uint64_t StarterNowMs()
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch())
+                                     .count());
+}
+}  // namespace
+
+bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text, bool addressed,
+                  std::string const& scopeKey, OllamaBridge::Watch const* wake)
+{
+    return BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, nullptr);
+}
+
+void OllamaChat_BridgeStarters()
+{
+    using namespace OllamaBridge;
+    StarterMgr const& starters = StarterMgr::Instance();
+    if (!OllamaStarters::ShouldRead(g_Enable, !OllamaDispatch_BridgeWorld().Selected().epoch.empty(),
+                                    starters.Online()))
+        return;
+
+    auto const now = Now();
+    std::erase_if(g_causeTurns,
+                  [now](WorldScope const& scope) { return !OllamaDispatch_BridgeWorld().PendingFor(scope, now); });
+    std::vector<ObjectGuid> const listeners = starters.Listeners();
+    std::vector<uint64_t> online;
+    for (ObjectGuid const& guid : listeners)
+        online.push_back(guid.GetRawValue());
+    g_starterReader.Retain(online);
+    uint64_t const nowMs = StarterNowMs();
+    // A player's raw guid is its counter (HighGuid::Player is 0), the starters' bot id
+    auto const busy = [](uint32_t bot)
+    {
+        return std::any_of(g_causeTurns.begin(), g_causeTurns.end(),
+                           [bot](WorldScope const& scope) { return scope.botGuid == bot; });
+    };
+    for (ObjectGuid const& guid : listeners)
+    {
+        std::vector<StarterRules::Entry> const entries = starters.Since(guid, g_starterReader.Mark(guid.GetRawValue()));
+        if (entries.empty())
+            continue;
+
+        OllamaStarters::Pass const pass = g_starterReader.Take(
+            guid.GetRawValue(), entries, nowMs, static_cast<uint32_t>(g_causeTurns.size()), g_StarterTurns, busy);
+        Player* listener = ObjectAccessor::FindConnectedPlayer(guid);
+        if (!BridgeHuman(listener))
+            continue;
+
+        uint32_t opened = 0;
+        for (OllamaStarters::Turn const& turn : pass.turns)
+        {
+            Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(static_cast<uint64_t>(turn.bot)));
+            if (!bot || bot == listener)
+                continue;
+
+            ChatChannelSourceLocal const source = StarterSource(turn.where);
+            WorldScope scope;
+            if (!BridgeOpen(bot, listener, source, std::string(), turn.cause, false,
+                            BridgeWakeScopeKey(listener, source), nullptr, &scope))
+                continue;
+
+            g_causeTurns.push_back(std::move(scope));
+            ++opened;
+        }
+        LOG_INFO("module.ollamachat", "Bridge starters for {}: {} read, {} opened, {} stale, {} busy, {} capped",
+                 listener->GetName(), entries.size(), opened, pass.stale, pass.busy, pass.capped);
+    }
 }
 
 OllamaBridge::QueryWorldSource& OllamaChat_BridgeQuerySource()
@@ -706,7 +817,9 @@ void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::str
         {
             // Only successfully delivered Bridge exchanges, never legacy/condensed/private-history imports.
             // At most one exchange; if two maximum-size messages exceed 8 KiB, retain the human statement alone.
-            binding.memory = "Earlier the same speaker said: " + ticket.request.input.text;
+            binding.memory = ticket.request.input.cause.empty()
+                                 ? "Earlier the same speaker said: " + ticket.request.input.text
+                                 : "Earlier you noticed: " + ticket.request.input.cause;
             if (reply.empty())  // DS.14: an action-only answer, remembered as one and never as quoted speech.
                 binding.memory += "\nYou answered without words.";
             else if (binding.memory.size() + reply.size() + 16 <= 8192)

@@ -74,6 +74,17 @@ private:
                 return CommandRefusal::AlreadyThere;
             case PlayerbotBridge::Refusal::UnknownName:
                 return CommandRefusal::UnknownName;
+            // Groups-2 (GR16-GR20): only table rows give these, and a row's refusal reaches the wire in its table's
+            // words (StepResult); an order that gave one would be worded cannot_now.
+            case PlayerbotBridge::Refusal::NoWish:
+            case PlayerbotBridge::Refusal::GroupFull:
+            case PlayerbotBridge::Refusal::Busy:
+            case PlayerbotBridge::Refusal::LevelApart:
+            case PlayerbotBridge::Refusal::NoGain:
+            case PlayerbotBridge::Refusal::Stranger:
+            case PlayerbotBridge::Refusal::Over:
+            case PlayerbotBridge::Refusal::NoOffer:
+            case PlayerbotBridge::Refusal::NoCompany:
             case PlayerbotBridge::Refusal::None:
                 break;
         }

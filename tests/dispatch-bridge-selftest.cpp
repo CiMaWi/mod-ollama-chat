@@ -262,6 +262,7 @@ uint32_t g_DispatchWorkerThreads = 1;
 uint32_t g_MaxReplyLength = 240;  // The legacy clamp; the bridge path never passes it.
 bool g_Enable = true;
 bool g_EnableWhisperReplies = true;
+uint32_t g_StarterTurns = 2;
 bool g_DisableForSayYell = false;
 bool g_DisableForParty = false;
 bool g_DisableForGuild = false;

@@ -129,6 +129,19 @@ OllamaChat.BotReplyChance.Guild = 5
 #        backend rather than pacing the bots.
 OllamaChat.EnableWhisperReplies = 0
 
+# OllamaChat.StarterTurns
+#     Description: The most conversation-starter turns the module has open at once. A starter is a bot speaking
+#                  up about something it just did (a quest done, a level, an answer to an invitation) without
+#                  anyone addressing it: mod-playerbots offers it to the real player who hears the bot, the
+#                  module sends the bridge a turn made from its sentence (speech only) and the bot says the
+#                  reply in the starter's scope (say, party, a whisper to that player, yell). The starters' own
+#                  cooldowns pace them; a starter past this cap, of a bot that already waits for an answer, or
+#                  older than 15 seconds is dropped. The channel switches above (EnableWhisperReplies,
+#                  DisableForParty, DisableForSayYell) apply as to replies. 0 turns starter turns off.
+#                  Cause turns need the bridge's API engine; the subscription engine refuses them.
+#     Default:     2
+OllamaChat.StarterTurns = 2
+
 # OllamaChat.MaxBotsToPick
 #     Description: The maximum number of bots that can be randomly selected to reply when no bot name is explicitly mentioned.
 #     Default:     2

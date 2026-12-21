@@ -103,6 +103,11 @@ struct Context
     uint64_t speakerGuid = 0;
     std::string channel;
     std::string text;
+    // Groups-2 GR21: a starter's cause turn (bridge/game README, *Turns without a human line*): the starter's sentence
+    // in place of text (exactly one of the two), sent with speechOnly and without speakerGuid; the speaker stays the
+    // listener here, as the binding's partner.
+    std::string cause;
+    bool speechOnly = false;
     std::string memory;
     std::string groupScope;
     bool directAddress = false;
