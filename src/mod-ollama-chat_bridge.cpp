@@ -23,8 +23,10 @@ namespace
 {
 bool ValidContext(Context const& input)
 {
-    if (!input.speakerGuid || input.channel.empty() || input.channel.size() > 128 || input.text.empty() ||
-        input.text.size() > MaxTextBytes || input.memory.size() > 8192 || input.groupScope.size() > 128 ||
+    if (!input.speakerGuid || input.channel.empty() || input.channel.size() > 128 ||
+        input.text.empty() == input.cause.empty() || input.text.size() > MaxTextBytes ||
+        input.cause.size() > MaxTextBytes || (!input.cause.empty() && !input.wakeCondition.empty()) ||
+        input.memory.size() > 8192 || input.groupScope.size() > 128 ||
         input.observations.size() > 32 || input.party.size() > 40)
         return false;
 
@@ -545,6 +547,15 @@ bool Build(Settings const& settings, Request const& request, Clock now, std::str
             envelope["input"]["state"] = StateJson(*input.state);
         if (!input.wakeCondition.empty())  // J6e-c: a wake turn (never addressed); the watch that opened it.
             envelope["input"]["wake"] = {{"condition", input.wakeCondition}, {"watchId", input.wakeWatchId}};
+        // GR21: a cause turn is nobody's line: the cause in place of text, no speakerGuid.
+        if (!input.cause.empty())
+        {
+            envelope["input"].erase("text");
+            envelope["input"].erase("speakerGuid");
+            envelope["input"]["cause"] = input.cause;
+        }
+        if (input.speechOnly)
+            envelope["input"]["speechOnly"] = true;
         std::string encoded = envelope.dump();
         if (encoded.size() > MaxRequestBytes)
             return false;

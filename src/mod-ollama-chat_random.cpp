@@ -21,6 +21,8 @@ void OllamaBotRandomChatter::OnUpdate(uint32 diff)
     if (!g_Enable)
         return;
 
+    OllamaChat_BridgeStarters();
+
     static uint32 maintenanceTimer = 0;
     if (maintenanceTimer <= diff)
     {

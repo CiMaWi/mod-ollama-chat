@@ -86,6 +86,18 @@ happens on the world thread. Requests are built on the world thread, handed to a
 (`OllamaChat.WorkerThreads`) and delivered back on the world thread by a completion queue drained each tick; queue
 depth is capped (`OllamaChat.MaxQueueDepth`).
 
+## Conversation starters
+
+A bot may speak up without anyone addressing it: mod-playerbots' starters (a quest done, a new level, a first visit,
+an answer to a player's invitation, an ask to join a party) are offered to the real player who hears the bot and
+kept in that player's bounded inbox (`StarterMgr`, `StarterInbox.h`; filled on the map threads). Each world tick the
+module reads every player's new entries (`OllamaChat_BridgeStarters`, `mod-ollama-chat_bridge_starters.h`), and for
+each picked one sends the bridge a cause turn: the starter's sentence as `input.cause`, `speechOnly`, no
+`speakerGuid`. The bot says the reply in the starter's scope (say, party, a whisper to that player, yell). The
+starters' cooldowns pace them; the module keeps at most `OllamaChat.StarterTurns` open at once, one per bot, and
+drops entries older than 15 s. With `OllamaChat.Enable = 0`, no bridge selected or nobody online nothing is read.
+Cause turns need the bridge's API engine (the subscription engine refuses them).
+
 ## Stored data
 
 The direct path's tables (`mod_ollama_chat_personality`, `mod_ollama_chat_personality_templates`,
