@@ -66,14 +66,13 @@ stay in the governor for a later bot-to-bot step; no path reaches them now.
 
 Off by default (`OllamaChat.Roleplay.Enable`). Gives each race a speech register and each class a worldview, as part
 of the bridge's voice instruction. `OllamaChat.Roleplay.Strictness` sets how strictly the instruction keeps a bot in
-character. `OllamaChat.Roleplay.CrossFactionGibberish` stops say/yell replies across factions. Voices can be overridden per server in the `mod_ollama_chat_voice` table.
+character. `OllamaChat.Roleplay.CrossFactionGibberish` stops say/yell replies across factions. Voices can be
+overridden per server in the `mod_ollama_chat_voice` table.
 
 ## Body Language
 
 - **Facing**: the bot turns toward whoever it answers, just before the line lands; skipped while moving, casting, in
   combat, in flight, on a transport or teleporting.
-- **Gestures**: a reply may carry `[emote:wave]`, `*waves*` or a bare `/wave`; the tag is stripped and the emote
-  played through the client's own code path.
 - **Emote reactions**: bots mirror (a wave gets a wave) or counter (a flex gets a laugh) emotes aimed at them.
 
 ## Threading Model

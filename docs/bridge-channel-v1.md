@@ -95,7 +95,7 @@ LC3b, the stepped command (abilities `names` and `steps`): a `command` with `ste
 (its title) or `<name>Id` (1..4294967295), exactly one of the two; a `place` parameter as a place name (go_to,
 meet_at) or, for `position`, the spot `"x,y,z,map"` (three finite decimal numbers and a map id, nothing else); a
 `choice` parameter as one of the row's choice words (an icon by its word, `star` .. `skull`, not 0-7: one
-catalogue-driven rule); a `flag` as a boolean. Names and places are 1..64 bytes without control characters. A
+catalogue-driven rule). Names and places are 1..64 bytes without control characters. A
 topic, a word without an act row (regroup, pull, assign_role, dungeon_clear), a missing or an extra key
 are `invalid_input`. The issuer, bot and group are the scope's for every step. The order takes one command id,
 one rate slot and one authorization: the module builds one playerbots order per step and calls the span

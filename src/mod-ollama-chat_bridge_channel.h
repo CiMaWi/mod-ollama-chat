@@ -126,7 +126,7 @@ enum class AbilityField : uint8_t  // PlayerbotBridge::OrderField: the order fie
 struct AbilityParam
 {
     std::string name;
-    std::string kind;  // unit, place, item, spell, quest, choice, flag or count
+    std::string kind;  // unit, place, item, spell, quest, choice or count
     std::string sentence;
     std::vector<std::string> choices;
     AbilityField field = AbilityField::Target;  // An act's; a topic's argument leaves it unread.
