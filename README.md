@@ -91,7 +91,8 @@ each picked one sends the bridge a cause turn: the starter's sentence as `input.
 `speakerGuid`. The bot says the reply in the starter's scope (say, party, a whisper to that player, yell). The
 starters' cooldowns pace them; the module keeps at most `OllamaChat.StarterTurns` open at once, one per bot. A wish,
 suggestion, ask or answer that cannot be said now waits up to 30 s; the other kinds are dropped after 15 s, said once
-per cause, at most three a minute in one scope, and never while a person's line there waits for its answer. With `OllamaChat.Enable = 0`, no bridge selected or nobody online nothing is read.
+per cause, at most three a minute in one scope, and never while a person's line there waits for its answer.
+With `OllamaChat.Enable = 0`, no bridge selected or nobody online nothing is read.
 Cause turns need the bridge's API engine (the subscription engine refuses them).
 
 ## Stored data

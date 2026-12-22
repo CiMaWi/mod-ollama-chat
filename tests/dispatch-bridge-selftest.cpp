@@ -2108,6 +2108,18 @@ void HeardTests()
           "heard: a failure submits nobody the line does not name");
 
     fixture();
+    g_GlobalMessagesPerMinute = 1;
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    Check(routed() && g_routedLines.Has(scopeKey) && !rateBlockedCalls, "heard: a question takes no place");
+    routerResult.picks = {{44, "asked_group"}};
+    answer();
+    Check(g_queue.size() == 1 && !g_queue[0].route, "heard: its bot takes the last place");
+    g_queue.clear();
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    Check(g_queue.empty() && !g_routedLines.Has(scopeKey) && rateBlockedCalls == 1,
+          "heard: at the ceiling the router is not asked, and nothing waits");
+
+    fixture();
     routerResult.picks = {{44, "asked_group"}, {11, "asked_group"}};
     BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
     players[3].online = false;  // It logged out and left the group

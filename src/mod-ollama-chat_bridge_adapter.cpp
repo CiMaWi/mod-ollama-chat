@@ -832,6 +832,14 @@ void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, std::string con
     if (!choice.route)
         return;
 
+    // The router is a model too: at the ceiling its answer could not be used, so it is not asked. A question takes no
+    // place of its own.
+    if (g_lineCeiling.Full(OllamaBridge::Now().steadyMs, g_GlobalMessagesPerMinute))
+    {
+        Governor_NoteRateBlocked();
+        return;
+    }
+
     uint64_t const speakerGuid = speaker->GetGUID().GetRawValue();
     OllamaRouter::Ask ask;
     ask.where = where;

@@ -15,11 +15,16 @@ public:
     // Takes a place in the last 60 s; false when `perMinute` are taken. 0 = no ceiling.
     bool Take(int64_t nowMs, uint32_t perMinute)
     {
-        Trim(nowMs);
-        if (perMinute && taken.size() >= perMinute)
+        if (Full(nowMs, perMinute))
             return false;
         taken.push_back(nowMs);
         return true;
+    }
+
+    bool Full(int64_t nowMs, uint32_t perMinute)
+    {
+        Trim(nowMs);
+        return perMinute && taken.size() >= perMinute;
     }
 
     std::size_t LastMinute(int64_t nowMs)
