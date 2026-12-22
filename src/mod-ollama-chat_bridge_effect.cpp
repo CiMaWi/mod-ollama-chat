@@ -85,6 +85,14 @@ private:
             case PlayerbotBridge::Refusal::Over:
             case PlayerbotBridge::Refusal::NoOffer:
             case PlayerbotBridge::Refusal::NoCompany:
+            // LC33, accept_quest's
+            case PlayerbotBridge::Refusal::QuestGrey:
+            case PlayerbotBridge::Refusal::QuestRepeats:
+            case PlayerbotBridge::Refusal::QuestHolidayOver:
+            case PlayerbotBridge::Refusal::QuestGivenUp:
+            case PlayerbotBridge::Refusal::QuestImpossible:
+            case PlayerbotBridge::Refusal::QuestOutranked:
+            case PlayerbotBridge::Refusal::QuestAbroad:
             case PlayerbotBridge::Refusal::None:
                 break;
         }
