@@ -928,6 +928,45 @@ void AnnounceTests()
     offer(Kind::Answer, OllamaStarters::ANNOUNCE_MS + 1);
     OllamaChat_BridgeStarters();
     Check(g_queue.empty() && starterRows == std::vector<std::string>{"unheard"}, "GR28b: one that ran out is unheard");
+
+    // GR23a: a party member hears an announcement at any distance; chatter and a human's line keep the radius
+    starterRows.clear();
+    players[2].visible = false;
+    players[2].distance = 1000;
+    offer(Kind::Kill, 0);
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty(), "GR23a: chatter out of range is dropped");
+    Check(!AdapterSubmit(), "GR23a: a human's party line out of range is still refused");
+    offer(Kind::Answer, 0);
+    OllamaChat_BridgeStarters();
+    Check(g_queue.size() == 1, "GR23a: a party announcement is sent at any distance");
+    g_bridgeBindings[0].heartbeat.steadyMs = 1;
+    OllamaChat_BridgeRefresh();
+    routeCalls = 0;
+    answerAll();
+    Check(routeCalls == 1, "GR23a: and its line is delivered");
+
+    // A say announcement out of hearing waits like a busy one, and is written as unheard when it runs out
+    auto const offerSay = [&offer](uint64_t age)
+    {
+        offer(Kind::Answer, age);
+        StarterMgr::Queue[0].Where = StarterRules::Scope::Say;
+    };
+    offerSay(0);
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty() && starterRows.empty(), "GR23a: a say announcement out of range waits");
+    players[2].visible = true;
+    players[2].distance = 0;
+    OllamaChat_BridgeStarters();
+    Check(g_queue.size() == 1, "GR23a: and is sent once in range");
+    answerAll();
+    players[2].distance = 1000;
+    offerSay(OllamaStarters::ANNOUNCE_MS - 500);
+    OllamaChat_BridgeStarters();
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty() && starterRows == std::vector<std::string>{"unheard"},
+          "GR23a: one that stays out of range is unheard");
     StarterMgr::Listening.clear();
     StarterMgr::Queue.clear();
     g_GlobalMessagesPerMinute = 40;

@@ -400,9 +400,10 @@ public:
     }
 };
 
-// J5e: `why` names the first failed rule; every false return sets it.
+// J5e: `why` names the first failed rule; every false return sets it. partyAnyRange: an announcement's conversation,
+// whose party line is heard wherever the group member is.
 bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::DispatchSource source,
-                   OllamaBridge::BindingCapture& view, char const** why = nullptr)
+                   OllamaBridge::BindingCapture& view, char const** why = nullptr, bool partyAnyRange = false)
 {
     using namespace OllamaBridge;
     auto const drop = [why](char const* reason)
@@ -430,8 +431,10 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
     // each action checks plausibility and safety, never who leads the bot; the bot's real group (0: none) goes with the
     // scope in every case. A whisper is not a local line, so it ignores the say radius (any map, J5e); an addressed
     // say or yell needs the speaker within hearing; party keeps the conservative local radius (no remote-party
-    // situation knowledge). Observations still come from the bot's own surroundings.
-    if (source != DispatchSource::Whisper && !BridgeVisible(bot, speaker, distance))
+    // situation knowledge), except for an announcement (GR23a), which only tells. Observations still come from the
+    // bot's own surroundings.
+    bool const anyRange = source == DispatchSource::Whisper || (partyAnyRange && source == DispatchSource::Party);
+    if (!anyRange && !BridgeVisible(bot, speaker, distance))
         return drop("out_of_range");
     if (source == DispatchSource::Party && (!group || speaker->GetGroup() != group ||
                                             !group->IsMember(bot->GetGUID()) || !group->IsMember(speaker->GetGUID())))
@@ -477,14 +480,16 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
     for (auto guid : guard.audience)
     {
         Player* participant = ObjectAccessor::FindConnectedPlayer(ObjectGuid(guid));
-        // A whisper's audience is the bot and the speaker, wherever the speaker is; others must see each other.
-        bool const present = source == DispatchSource::Whisper ? participant && participant->IsInWorld()
-                                                               : BridgeVisible(bot, participant, distance);
+        // A whisper's audience is the bot and the speaker, wherever the speaker is (as an announcement's party);
+        // others must see each other.
+        bool const present =
+            anyRange ? participant && participant->IsInWorld() : BridgeVisible(bot, participant, distance);
         if (!present || participant->GetName().size() > 128 ||
             (source == DispatchSource::Party && participant->GetGroup() != group))
             return drop("audience");
         view.context.party.push_back({guid, participant->GetName(), "", -1, 0});
     }
+    view.partyAnyRange = partyAnyRange;
     view.context.speakerGuid = speakerGuid;
     view.context.channel = guard.scope.channel;
     view.context.groupScope = group ? std::to_string(guard.groupGuid) : "";
@@ -528,7 +533,8 @@ std::vector<BridgeBinding>::iterator BridgeObserveFresh(OllamaBridge::WorldTicke
     auto const& captured = it->view.guard;
     OllamaBridge::BindingCapture current;
     if (OllamaBridge::Expired(it->idleUntil, now) ||
-        !BridgeCapture(captured.scope.botGuid, captured.speakerGuid, captured.source, current) ||
+        !BridgeCapture(captured.scope.botGuid, captured.speakerGuid, captured.source, current, nullptr,
+                       it->view.partyAnyRange) ||
         !BridgeSame(*it, current))
     {
         BridgeErase(it);
@@ -546,6 +552,7 @@ enum class Refused : uint8_t
 {
     No,
     Pending,  // a cause turn met a conversation that still waits for an answer
+    Range,    // a cause turn's listener is out of hearing
     Ceiling   // the server's lines per minute are used up; the caller counts it
 };
 
@@ -553,7 +560,7 @@ enum class Refused : uint8_t
 // on the conversation's binding; opened: the turn's scope when it was submitted.
 bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text,
                 std::string const& cause, bool addressed, std::string const& scopeKey, OllamaBridge::Watch const* wake,
-                OllamaBridge::WorldScope* opened, Refused* refused = nullptr)
+                OllamaBridge::WorldScope* opened, Refused* refused = nullptr, bool announcement = false)
 {
     using namespace OllamaBridge;
     DispatchSource origin = DispatchSource::Unsupported;
@@ -580,8 +587,11 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
         return false;
     BindingCapture view;
     char const* why = nullptr;
-    if (!BridgeCapture(bot->GetGUID().GetRawValue(), speaker->GetGUID().GetRawValue(), origin, view, &why))
+    if (!BridgeCapture(bot->GetGUID().GetRawValue(), speaker->GetGUID().GetRawValue(), origin, view, &why,
+                       announcement))
     {
+        if (refused && !cause.empty() && why && std::string_view(why) == "out_of_range")
+            *refused = Refused::Range;
         // J5e: a reply dropped after selection logs why, once per bot, channel and reason a minute (log only).
         using DropClock = std::chrono::steady_clock;
         static std::unordered_map<std::string, DropClock::time_point> nextDropLog;
@@ -793,7 +803,8 @@ void OllamaChat_BridgeStarters()
             WorldScope scope;
             Refused refused = Refused::No;
             if (!BridgeOpen(bot, listener, source, std::string(), turn.cause, false,
-                            BridgeWakeScopeKey(listener, source), nullptr, &scope, &refused))
+                            BridgeWakeScopeKey(listener, source), nullptr, &scope, &refused,
+                            OllamaStarters::Announces(turn.entry.StarterKind)))
             {
                 if (refused == Refused::No)
                     continue;
@@ -842,7 +853,8 @@ void OllamaChat_BridgeRefresh()
         {
             BindingCapture current;
             auto const& guard = it->view.guard;
-            keep = BridgeCapture(guard.scope.botGuid, guard.speakerGuid, guard.source, current) &&
+            keep = BridgeCapture(guard.scope.botGuid, guard.speakerGuid, guard.source, current, nullptr,
+                                 it->view.partyAnyRange) &&
                    BridgeSame(*it, current);
             if (keep)
                 BridgeKeep(*it, std::move(current), now);

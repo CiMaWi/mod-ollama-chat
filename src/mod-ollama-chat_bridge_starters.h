@@ -152,7 +152,8 @@ public:
     }
 
     // A turn of the last pass that could not be opened for now (the bot's conversation still waits for an answer,
-    // or atCeiling: the server's lines per minute are used up): an announcement waits again, chatter is gone
+    // the listener is out of hearing, or atCeiling: the server's lines per minute are used up): an announcement
+    // waits again, chatter is gone
     void Return(uint64_t listener, Turn const& turn, bool atCeiling)
     {
         if (!Announces(turn.entry.StarterKind))
