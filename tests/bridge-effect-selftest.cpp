@@ -287,9 +287,6 @@ ChannelCommand ValidCmd(Intent intent)
             step.targetGuid = kTarget;
             step.icon = 3;
             break;
-        case Intent::SaveMana:
-            step.enabled = true;
-            break;
         case Intent::Formation:
             step.shape = 0;
             break;
@@ -309,7 +306,7 @@ ChannelCommand ValidCmd(Intent intent)
 // The acts of the old one-order path, each sent as a one-step order.
 Intent const kActs[] = {
     Intent::AttackOwnTarget, Intent::Mark,      Intent::Follow,       Intent::Stay,       Intent::Flee,
-    Intent::Formation,       Intent::SaveMana,  Intent::FocusHealing, Intent::GoTo,       Intent::Quest,
+    Intent::Formation,       Intent::FocusHealing, Intent::GoTo,       Intent::Quest,
     Intent::Errands,         Intent::SetHearth, Intent::GrindHere,    Intent::GatherHere, Intent::MeetAt,
     Intent::PausePlan,       Intent::ResumePlan};
 
@@ -397,14 +394,6 @@ void LastingOrders()
         line.shape = index;
         Check(env.Run(Steps({line})) == EffectResult::Applied && PlayerbotBridge::pb.steps[0].Shape == shapes[index],
               "each shape choice maps to its playerbots shape");
-    }
-    {
-        Env env;
-        auto mana = Step(Intent::SaveMana);
-        mana.enabled = false;
-        Check(env.Run(Steps({mana})) == EffectResult::Applied && PlayerbotBridge::pb.spanExecutes == 1 &&
-                  !PlayerbotBridge::pb.steps[0].Enabled,
-              "save_mana off carries false");
     }
 }
 
@@ -536,22 +525,18 @@ void SteppedOrders()
         Env env;
         auto quest = Step(Intent::Quest);
         quest.questId = 4242;
-        auto mana = Step(Intent::SaveMana);
-        mana.enabled = true;
-        Check(env.Run(Steps({quest, mana, close})) == EffectResult::Applied && pb.steps[0].QuestId == 4242 &&
-                  pb.steps[0].QuestName.empty() && pb.steps[1].Enabled &&
+        Check(env.Run(Steps({quest, Step(Intent::Stay), close})) == EffectResult::Applied && pb.steps[0].QuestId == 4242 &&
+                  pb.steps[0].QuestName.empty() &&
                   pb.steps[2].Shape == PlayerbotBridge::FormationShape::Close,
-              "a quest by id, a flag, the first shape");
+              "a quest by id, the first shape");
     }
     {
         // A refused second step ends the order: the skipped third one gets no result.
         Env env;
         PlayerbotBridge::pb.stepOutcomes = {{Result::Applied, Refusal::None}, {Result::Rejected, Refusal::UnknownName}};
-        auto mana = Step(Intent::SaveMana);
-        mana.enabled = true;
         auto heal = Step(Intent::FocusHealing);
         heal.targetName = "Brother Paxton";
-        Check(env.Run(Steps({Step(Intent::Stay), mana, heal})) == EffectResult::Rejected &&
+        Check(env.Run(Steps({Step(Intent::Stay), Step(Intent::Follow), heal})) == EffectResult::Rejected &&
                   env.why == CommandRefusal::UnknownName && pb.steps.size() == 3,
               "a refused step ends the order");
         Check(env.ran.size() == 2 && env.ran[0].outcome == ChannelOutcome::Applied &&

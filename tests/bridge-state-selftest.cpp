@@ -274,7 +274,6 @@ void StateChecks()
     using Setting = bool PlayerbotBridge::BotStateFacts::*;
     for (auto const& [setting, word] : std::initializer_list<std::pair<Setting, char const*>>{
              {&PlayerbotBridge::BotStateFacts::formation, "formation"},
-             {&PlayerbotBridge::BotStateFacts::saveMana, "save_mana"},
              {&PlayerbotBridge::BotStateFacts::focusHeal, "focus_healing"}})
     {
         state.*setting = true;
@@ -283,14 +282,14 @@ void StateChecks()
         state.*setting = false;
         Check(!StateWire(state).contains("plans"), "state: a reverted lasting setting is gone");
     }
-    state.formation = state.saveMana = state.focusHeal = state.stay = true;
-    Check(StateWire(state)["plans"] == nlohmann::json::array({"formation", "save_mana", "focus_healing"}) &&
+    state.formation = state.focusHeal = state.stay = true;
+    Check(StateWire(state)["plans"] == nlohmann::json::array({"formation", "focus_healing"}) &&
               StateWire(state)["movement"] == "stay",
           "state: every lasting setting in the plan order; stay stays movement");
-    state.saveMana = false;
-    Check(StateWire(state)["plans"] == nlohmann::json::array({"formation", "focus_healing"}),
+    state.formation = false;
+    Check(StateWire(state)["plans"] == nlohmann::json::array({"focus_healing"}),
           "state: reverting one setting leaves the others named");
-    state.formation = state.focusHeal = state.stay = false;
+    state.focusHeal = state.stay = false;
     for (auto const& [type, kind] : std::initializer_list<std::pair<uint8_t, char const*>>{
              {0, "mana"}, {1, "rage"}, {2, "focus"}, {3, "energy"}, {6, "runic"}})
     {

@@ -104,7 +104,6 @@ void OldFormRefused()
                                                 {"mark", {{"targetGuid", "12"}, {"icon", 7}}},
                                                 {"focus_healing", {{"targetGuid", "12"}}},
                                                 {"assign_role", {{"role", "tank"}}},
-                                                {"save_mana", {{"enabled", true}}},
                                                 {"formation", {{"shape", "line"}}},
                                                 {"position", {{"x", 1}, {"y", 2}, {"z", 3}, {"mapId", 571}}},
                                                 {"dungeon_clear", {{"mode", "on"}}},
@@ -160,8 +159,6 @@ void WireRefusals()
     for (Json const& icon : {Json(-1), Json(8), Json("8"), Json("Skull")})
         invalid(Json::array({Step("mark", {{"target", "Hogger"}, {"icon", icon}})}));
     invalid(Json::array({Step("formation", {{"shape", "circle"}})}));
-    invalid(Json::array({Step("save_mana", {{"enabled", 1}})}));
-    invalid(Json::array({Step("save_mana", {{"enabled", "true"}})}));
     for (Json const& place : {Json(""), Json(std::string(65, 'p')), Json("   "), Json("Gold\nshire"),
                               Json("Gold\tshire"), Json(std::string("Gold\x7Fshire")), Json(12), Json::array()})
         invalid(Json::array({Step("go_to", {{"place", place}})}));
@@ -199,7 +196,6 @@ void ActCodes()
         {"quest", {Intent::Quest, {{"questId", 12}}}},
         {"meet_at", {Intent::MeetAt, {{"place", "you"}}}},
         {"formation", {Intent::Formation, {{"shape", "line"}}}},
-        {"save_mana", {Intent::SaveMana, {{"enabled", false}}}},
         {"focus_healing", {Intent::FocusHealing, {{"targetGuid", "12"}}}},
         {"attack_own_target", {Intent::AttackOwnTarget, {{"target", "Hogger"}}}}};
     std::size_t seen = 0;

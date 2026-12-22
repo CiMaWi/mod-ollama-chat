@@ -400,8 +400,6 @@ nlohmann::json StateJson(PlayerbotBridge::BotStateFacts const& state)
     nlohmann::json plans = nlohmann::json::array();
     if (state.formation)
         plans.push_back("formation");
-    if (state.saveMana)
-        plans.push_back("save_mana");
     if (state.focusHeal)
         plans.push_back("focus_healing");
     if (!plans.empty())

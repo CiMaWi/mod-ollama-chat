@@ -1,6 +1,5 @@
 #include "mod-ollama-chat_roleplay.h"
 #include "mod-ollama-chat_config.h"
-#include "mod-ollama-chat-utilities.h"
 
 #include "DatabaseEnv.h"
 #include "Log.h"
@@ -11,14 +10,12 @@
 #include <cctype>
 #include <mutex>
 #include <unordered_map>
-#include <vector>
 
 namespace
 {
     std::mutex g_mutex;
     std::unordered_map<uint8_t, std::string> g_raceVoice;
     std::unordered_map<uint8_t, std::string> g_classVoice;
-    std::vector<std::string> g_metaTerms;
 
     // Defaults. Each entry is register + touchstones + how they refer to the
     // other side -- the things that actually make a line sound like it came
@@ -126,17 +123,9 @@ void Roleplay_Load()
 
     g_raceVoice.clear();
     g_classVoice.clear();
-    g_metaTerms.clear();
 
     SeedRaceDefaults();
     SeedClassDefaults();
-
-    for (const std::string& term : SplitString(g_RoleplayMetaTermList, '|'))
-    {
-        std::string t = ToLower(term);
-        if (!t.empty())
-            g_metaTerms.push_back(t);
-    }
 
     // Optional DB overlay so servers can retune voices without a rebuild.
     // Table is created on demand by the module's SQL; absence is not an error.
@@ -223,46 +212,6 @@ std::string Roleplay_BuildVoicePrompt(Player* bot)
     }
 
     return out;
-}
-
-std::string Roleplay_FilterMetaTerms(const std::string& text)
-{
-    if (!g_RoleplayEnable || !g_RoleplayBlockMetaTerms || g_RoleplayStrictness < 1)
-        return text;
-
-    std::vector<std::string> terms;
-    {
-        std::lock_guard<std::mutex> lock(g_mutex);
-        terms = g_metaTerms;
-    }
-    if (terms.empty())
-        return text;
-
-    const std::string lower = ToLower(text);
-
-    for (const std::string& term : terms)
-    {
-        size_t pos = 0;
-        while ((pos = lower.find(term, pos)) != std::string::npos)
-        {
-            const bool startOk = (pos == 0) ||
-                                 !std::isalnum(static_cast<unsigned char>(lower[pos - 1]));
-            const size_t endPos = pos + term.size();
-            const bool endOk = (endPos >= lower.size()) ||
-                               !std::isalnum(static_cast<unsigned char>(lower[endPos]));
-
-            if (startOk && endOk)
-            {
-                // A whole-word match on an out-of-world term. Rather than
-                // mangle the sentence around it, reject the line so the bot
-                // stays silent instead of stepping out of character.
-                return "";
-            }
-            pos = endPos;
-        }
-    }
-
-    return text;
 }
 
 bool Roleplay_IsLanguageBarrier(Player* speaker, Player* listener)

@@ -51,7 +51,7 @@ syntax is built. A staged proposal reserves its effect id before any possible la
 target observation/eligibility, map/phase/pathability, and the world thread rate and activation/deadline, at the
 actual execution seam. Proposed text
 must not enter order parsing. Acts: attack_own_target, mark, flee and position are one-time moves;
-follow, stay, formation, save_mana and focus_healing are lasting actions the bot takes itself (LC.36): one holds
+follow, stay, formation and focus_healing are lasting actions the bot takes itself (LC.36): one holds
 until the bot changes or reverts it, or playerbots' own group and master resets end it, exactly as the matching
 playerbots command would. The module keeps no record of them, restores nothing and holds no step back; a later
 action of the same part simply replaces the earlier one. The goal acts (WT18b) hand the
@@ -95,7 +95,7 @@ LC3b, the stepped command (abilities `names` and `steps`): a `command` with `ste
 (its title) or `<name>Id` (1..4294967295), exactly one of the two; a `place` parameter as a place name (go_to,
 meet_at) or, for `position`, the spot `"x,y,z,map"` (three finite decimal numbers and a map id, nothing else); a
 `choice` parameter as one of the row's choice words (an icon by its word, `star` .. `skull`, not 0-7: one
-catalogue-driven rule); a `flag` as a boolean. Names and places are 1..64 bytes without control characters. A
+catalogue-driven rule). Names and places are 1..64 bytes without control characters. A
 topic, a word without an act row (regroup, pull, assign_role, dungeon_clear), a missing or an extra key
 are `invalid_input`. The issuer, bot and group are the scope's for every step. The order takes one command id,
 one rate slot and one authorization: the module builds one playerbots order per step and calls the span
@@ -182,7 +182,7 @@ older than 5 s, its binding lapsed, or the world check before the read or effect
 ledger's word for a refused envelope. `Retire` answers every queued packet `inactive`; stopping the listener answers
 every waiting handler `inactive`. The handler waits on its answer's signal (capped at 5 s), not on a poll. A command
 outcome that is not published counts as `withheld`. The listener logs a warning at the 1st, 2nd, 4th, ... overload.
-The channel accepts only query, command and watch. Its tables (world scopes, bindings, watches, command intervals)
+The channel accepts only query, command, watch and (LC20b) store. A `store` (bridge/game/README.md *The past (store)*) is parsed on the listener thread (`StoreMessage`: exact keys, 1-64 rows, its id reserved as a command id, so a replay answers `duplicate`), only on an open generation route whose bot and controller it names; `WorldChannel::Store` checks every row on the world thread (`ApplyStore`: authority and `PastRules.h` bounds, all or nothing) and writes through `BotPastMgr` (`src/mod-ollama-chat_bridge_store.cpp`), answering `store.result`. The catalogue announces `past`. Its tables (world scopes, bindings, watches, command intervals)
 hold one entry per bot in talk and have no fixed count (LC.38).
 
 The standalone `tests/bridge-query-selftest.cpp` links the actual helper, world policy, channel policy and physical

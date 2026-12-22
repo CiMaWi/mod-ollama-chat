@@ -29,7 +29,6 @@ struct ChannelStep
     std::string place;              // go_to, meet_at: a place's name, "x,y,z,map" or "you", as given
     std::optional<uint8_t> icon;    // mark
     std::optional<uint8_t> shape;   // formation
-    std::optional<bool> enabled;    // save_mana
     std::string itemName;           // LC16c: an item, by name
     std::string spellName;          // a spell, by name
     std::optional<uint8_t> choice;  // a choice other than an icon or a shape, as its index

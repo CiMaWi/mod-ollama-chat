@@ -246,23 +246,9 @@ OllamaChat.TypingSimulationMaxDelay = 8000
 ###############################################################################
 
 #    OllamaChat.MaxReplyLength
-#        Maximum reply length in bytes. WoW chat is limited to 255; the reply
-#        is cut at the last sentence end if one is near, otherwise at a word
-#        boundary, never mid-word and never mid-UTF-8-sequence.
+#        Not applied to bridge replies: they are never cut, but split into at most two chat messages.
 #        Default: 240
 OllamaChat.MaxReplyLength = 240
-
-#    OllamaChat.StripMarkdown
-#        Remove markdown emphasis, bullets, headings and code fences from
-#        replies. Models emit these regardless of what the prompt asks for.
-#        Default: 1
-OllamaChat.StripMarkdown = 1
-
-#    OllamaChat.StripDecorativeUnicode
-#        Fold smart quotes and dashes to ASCII, then drop emoji and symbols the
-#        3.3.5 client renders as boxes. Accented Latin characters are kept.
-#        Default: 1
-OllamaChat.StripDecorativeUnicode = 1
 
 ###############################################################################
 #
@@ -419,8 +405,7 @@ OllamaChat.Roleplay.Enable = 0
 #        How strictly the bridge's voice instruction keeps a bot in character.
 #        0 = Flavour only. Race and class voices colour the voice instruction;
 #            nothing else changes.
-#        1 = In character. Out-of-world vocabulary is filtered from replies and
-#            the instruction forbids talk of servers, specs or numbers.
+#        1 = In character. The instruction forbids talk of servers, specs or numbers.
 #        2 = As 1, and injuries, distances and dangers are to be described in
 #            words, never as figures.
 #        3 = In world. The instruction is worded without naming the things it
@@ -445,17 +430,6 @@ OllamaChat.Roleplay.UseClassVoice = 1
 #        Bots speak as loyal to their own faction and wary of the other.
 #        Default: 1
 OllamaChat.Roleplay.FactionAttitude = 1
-
-#    OllamaChat.Roleplay.BlockMetaTerms
-#        At Strictness >= 1, reject any reply containing out-of-world
-#        vocabulary. The line is dropped rather than mangled, so the bot stays
-#        silent instead of stepping out of character.
-#        Default: 1
-OllamaChat.Roleplay.BlockMetaTerms = 1
-
-#    OllamaChat.Roleplay.MetaTermList
-#        Pipe-separated, matched as whole words, case-insensitive.
-OllamaChat.Roleplay.MetaTermList = "dps|nerf|proc|patch|server|realm|respec|mmo|npc|toon|irl|lfg|afk|noob|meta|aggro|dot|hot|aoe|wipe|hitbox|hotfix|expansion"
 
 #    OllamaChat.Roleplay.CrossFactionGibberish
 #        Do not generate say/yell replies across factions. The client renders
@@ -486,9 +460,7 @@ OllamaChat.EnableBotFacing = 1
 OllamaChat.Facing.MaxDistance = 40
 
 #    OllamaChat.EnableBotEmotes
-#        Let bots play a real text emote alongside a reply when the reply
-#        carries a gesture tag: "[emote:wave]", "*waves*" or a bare "/wave".
-#        Unrecognised tags are stripped rather than spoken.
+#        Let bots play a real text emote when they react to one aimed at them.
 #
 #        The emote is played through the same code path the client uses, so
 #        nearby players see the animation AND the "Bot waves at You." social
@@ -522,18 +494,6 @@ OllamaChat.EnableBotEmotes = 1
 #        0 disables both the posture change and the clear.
 #        Default: 15000
 OllamaChat.StateEmoteDurationMs = 15000
-
-#    OllamaChat.EmoteFallback
-#        Gesture to play when the model supplies an emote name that is not a
-#        real WoW emote. Models reach for ones the game does not have
-#        ("grunt"), so those replies used to lose their gesture with nothing in
-#        the log.
-#
-#        Set to a name from the emote table, or leave empty for no fallback.
-#        Unresolved names are logged when DebugEnable is on, so you can see
-#        which ones your model favours and decide whether to care.
-#        Default: talk
-OllamaChat.EmoteFallback = "talk"
 
 #    OllamaChat.BotExpressionDelayMs
 #        Delay before the turn and gesture fire, in milliseconds. A small delay

@@ -169,7 +169,6 @@ constexpr std::pair<PlayerbotBridge::OrderField, OllamaBridge::AbilityField> Bri
     {PlayerbotBridge::OrderField::PlaceName, OllamaBridge::AbilityField::PlaceName},
     {PlayerbotBridge::OrderField::QuestId, OllamaBridge::AbilityField::QuestId},
     {PlayerbotBridge::OrderField::Shape, OllamaBridge::AbilityField::Shape},
-    {PlayerbotBridge::OrderField::Enabled, OllamaBridge::AbilityField::Enabled},
     {PlayerbotBridge::OrderField::ItemName, OllamaBridge::AbilityField::ItemName},
     {PlayerbotBridge::OrderField::SpellName, OllamaBridge::AbilityField::SpellName},
     {PlayerbotBridge::OrderField::Choice, OllamaBridge::AbilityField::Choice},
@@ -344,6 +343,10 @@ bool BridgeVisibleUnit(Player* bot, Unit* unit, float distance)
 class BridgeQuerySource final : public OllamaBridge::QueryWorldSource
 {
 public:
+    OllamaBridge::StoreWorld* Store() override
+    {
+        return &OllamaChat_BridgeStoreWorld();  // LC20b
+    }
 
     bool GroupMembers(OllamaBridge::WorldTicket const& ticket, uint64_t groupGuid,
                       std::vector<uint64_t>& members) override
