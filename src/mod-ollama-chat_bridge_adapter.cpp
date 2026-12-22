@@ -14,6 +14,8 @@
 #include "BridgeBotFacts.h"
 #include "BridgeBotState.h"
 #include "BridgeBotTraits.h"
+#include "CompanyWishes.h"
+#include "EventLog.h"
 #include "Group.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
@@ -539,11 +541,19 @@ std::vector<BridgeBinding>::iterator BridgeObserveFresh(OllamaBridge::WorldTicke
 
 namespace
 {
+// Why BridgeOpen refused a turn that may pass later (GR28b); No: accepted, or refused for good
+enum class Refused : uint8_t
+{
+    No,
+    Pending,  // a cause turn met a conversation that still waits for an answer
+    Ceiling   // the server's lines per minute are used up; the caller counts it
+};
+
 // A human's line (text), a wake (text and wake) or a starter's cause turn (cause, GR21: not addressed, speech only)
 // on the conversation's binding; opened: the turn's scope when it was submitted.
 bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text,
                 std::string const& cause, bool addressed, std::string const& scopeKey, OllamaBridge::Watch const* wake,
-                OllamaBridge::WorldScope* opened)
+                OllamaBridge::WorldScope* opened, Refused* refused = nullptr)
 {
     using namespace OllamaBridge;
     DispatchSource origin = DispatchSource::Unsupported;
@@ -614,7 +624,11 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     // GR21: a cause turn waits for nothing: a conversation that already waits for an answer drops it.
     if (!cause.empty() && it != g_bridgeBindings.end() &&
         OllamaDispatch_BridgeWorld().PendingFor(it->view.guard.scope, now))
+    {
+        if (refused)
+            *refused = Refused::Pending;
         return false;
+    }
     if (it != g_bridgeBindings.end())
         BridgeKeep(*it, std::move(view), now);
     else
@@ -663,7 +677,8 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     // GR28a: after every refusal above, so a place is taken only for a request about to be submitted.
     if (!g_lineCeiling.Take(now.steadyMs, g_GlobalMessagesPerMinute))
     {
-        Governor_NoteRateBlocked();
+        if (refused)
+            *refused = Refused::Ceiling;
         return false;
     }
     bool const submitted =
@@ -699,12 +714,30 @@ uint64_t StarterNowMs()
                                      std::chrono::steady_clock::now().time_since_epoch())
                                      .count());
 }
+
+// GR28b: a wish or suggestion is announced only while the bot's wish of that kind is still said (not held,
+// answered, gone or already going); an ask and an answer always
+bool StarterStillTrue(StarterRules::Entry const& entry)
+{
+    if (entry.StarterKind != StarterRules::Kind::Wish && entry.StarterKind != StarterRules::Kind::Suggest)
+        return true;
+
+    // A player's raw guid is its counter, the board's member key
+    std::optional<CompanyWishes::Board::Told> const told = CompanyWishes::Board::Instance().TellOf(entry.Bot);
+    return told && told->wish.state == CompanyRules::WishState::Said &&
+           entry.Detail == CompanyRules::WishKindWord(told->wish.kind);
+}
 }  // namespace
 
 bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text, bool addressed,
                   std::string const& scopeKey, OllamaBridge::Watch const* wake)
 {
-    return BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, nullptr);
+    Refused refused = Refused::No;
+    bool const submitted =
+        BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, nullptr, &refused);
+    if (refused == Refused::Ceiling)
+        Governor_NoteRateBlocked();
+    return submitted;
 }
 
 std::size_t OllamaChat_BridgeLinesLastMinute() { return g_lineCeiling.LastMinute(OllamaBridge::Now().steadyMs); }
@@ -720,11 +753,14 @@ void OllamaChat_BridgeStarters()
     auto const now = Now();
     std::erase_if(g_causeTurns,
                   [now](WorldScope const& scope) { return !OllamaDispatch_BridgeWorld().PendingFor(scope, now); });
-    std::vector<ObjectGuid> const listeners = starters.Listeners();
+    std::vector<ObjectGuid> listeners = starters.Listeners();
     std::vector<uint64_t> online;
     for (ObjectGuid const& guid : listeners)
         online.push_back(guid.GetRawValue());
     g_starterReader.Retain(online);
+    // A waiting announcement comes before anyone's new chatter
+    std::stable_partition(listeners.begin(), listeners.end(), [](ObjectGuid const& guid)
+                          { return g_starterReader.Waits(guid.GetRawValue()) != 0; });
     uint64_t const nowMs = StarterNowMs();
     // A player's raw guid is its counter (HighGuid::Player is 0), the starters' bot id
     auto const busy = [](uint32_t bot)
@@ -735,15 +771,17 @@ void OllamaChat_BridgeStarters()
     for (ObjectGuid const& guid : listeners)
     {
         std::vector<StarterRules::Entry> const entries = starters.Since(guid, g_starterReader.Mark(guid.GetRawValue()));
-        if (entries.empty())
+        if (entries.empty() && !g_starterReader.Waits(guid.GetRawValue()))
             continue;
 
-        OllamaStarters::Pass const pass = g_starterReader.Take(
-            guid.GetRawValue(), entries, nowMs, static_cast<uint32_t>(g_causeTurns.size()), g_StarterTurns, busy);
+        // Checked before the reader takes anything: a listener that is no human consumes nothing
         Player* listener = ObjectAccessor::FindConnectedPlayer(guid);
         if (!BridgeHuman(listener))
             continue;
 
+        OllamaStarters::Pass const pass =
+            g_starterReader.Take(guid.GetRawValue(), entries, nowMs, static_cast<uint32_t>(g_causeTurns.size()),
+                                 g_StarterTurns, busy, StarterStillTrue);
         uint32_t opened = 0;
         for (OllamaStarters::Turn const& turn : pass.turns)
         {
@@ -753,15 +791,32 @@ void OllamaChat_BridgeStarters()
 
             ChatChannelSourceLocal const source = StarterSource(turn.where);
             WorldScope scope;
+            Refused refused = Refused::No;
             if (!BridgeOpen(bot, listener, source, std::string(), turn.cause, false,
-                            BridgeWakeScopeKey(listener, source), nullptr, &scope))
+                            BridgeWakeScopeKey(listener, source), nullptr, &scope, &refused))
+            {
+                if (refused == Refused::No)
+                    continue;
+
+                if (refused == Refused::Ceiling && !turn.ceiled)
+                    Governor_NoteRateBlocked();
+                g_starterReader.Return(guid.GetRawValue(), turn, refused == Refused::Ceiling);
                 continue;
+            }
 
             g_causeTurns.push_back(std::move(scope));
             ++opened;
         }
-        LOG_INFO("module.ollamachat", "Bridge starters for {}: {} read, {} opened, {} stale, {} busy, {} capped",
-                 listener->GetName(), entries.size(), opened, pass.stale, pass.busy, pass.capped);
+        for (StarterRules::Entry const& entry : pass.unheard)
+            if (Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(static_cast<uint64_t>(entry.Bot))))
+                EventLog::Emit(bot, EventLog::EventType::StarterDrop, "unheard", entry.Salience,
+                               static_cast<int64_t>(entry.StarterKind));
+        // A pass that only looked at waiting announcements again says nothing
+        if (!entries.empty() || opened || !pass.unheard.empty())
+            LOG_INFO("module.ollamachat",
+                     "Bridge starters for {}: {} read, {} opened, {} stale, {} busy, {} capped, {} waiting, {} unheard",
+                     listener->GetName(), entries.size(), opened, pass.stale, pass.busy, pass.capped,
+                     g_starterReader.Waits(guid.GetRawValue()), pass.unheard.size());
     }
 }
 

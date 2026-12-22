@@ -233,6 +233,7 @@ bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }
 void Governor_NoteRateBlocked() {}
+void EventLog::Emit(Player*, EventLog::EventType, char const*, uint32_t, int64_t) {}
 std::string Governor_MakeScopeKey(char const*, uint32_t, std::string const&, uint32_t, uint32_t) { return "scope"; }
 
 // The production channel names the world-only typed effect adapter (bridge_effect.cpp). This fixture stands in with

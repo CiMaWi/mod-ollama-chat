@@ -307,6 +307,11 @@ bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }
 void Governor_NoteRateBlocked() { ++rateBlockedCalls; }
+std::vector<std::string> starterRows;  // GR28b: the sources of the module's StarterDrop rows
+void EventLog::Emit(Player*, EventLog::EventType, char const* source, uint32_t, int64_t)
+{
+    starterRows.emplace_back(source);
+}
 // J6e-c: the wake's governor scope is the partner's, keyed by the governor.
 std::string Governor_MakeScopeKey(char const*, uint32_t, std::string const&, uint32_t, uint32_t)
 {
@@ -865,6 +870,67 @@ void OpenChannel()
     if (!g_bridgeChannel.Activate())
         g_bridgeChannel.Configure(true);
     Check(g_bridgeChannel.Activate(), "DS.14: game link channel open");
+}
+
+// GR28b: an announcement through the production adapter. A conversation that waits for an answer and the used up
+// ceiling keep it for a later pass, counted once; one no longer true is never sent; one that ran out writes `unheard`
+void AnnounceTests()
+{
+    using StarterRules::Kind;
+    AdapterFixture();
+    OpenChannel();
+    uint64_t seq = 0;
+    auto const offer = [&seq](Kind kind, uint64_t age)
+    {
+        StarterRules::Entry entry;
+        entry.Seq = ++seq;
+        entry.Bot = static_cast<uint32_t>(players[0].guid);
+        entry.StarterKind = kind;
+        entry.Where = StarterRules::Scope::Party;
+        entry.AtMs = StarterNowMs() - age;
+        StarterMgr::Queue = {entry};
+    };
+    StarterMgr::Listening = {players[2].GetGUID()};
+    auto const answerAll = []
+    {
+        auto done = Finish();
+        Check(PrepareBridge(done), "GR28b: line prepared");
+        DeliverBridge(done, {});
+    };
+
+    Check(AdapterSubmit(SRC_PARTY_LOCAL, "Where are we going?"), "GR28b: the conversation waits for an answer");
+    offer(Kind::Answer, 0);
+    OllamaChat_BridgeStarters();
+    OllamaChat_BridgeStarters();
+    Check(g_queue.size() == 1, "GR28b: no cause turn while the conversation waits");
+    answerAll();
+    OllamaChat_BridgeStarters();
+    Check(g_queue.size() == 1 && !g_queue.back().request.bridgeTicket.request.input.cause.empty(),
+          "GR28b: the announcement is sent after the answer");
+    answerAll();
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty(), "GR28b: and only once");
+
+    g_GlobalMessagesPerMinute = 1;
+    rateBlockedCalls = 0;
+    offer(Kind::Answer, 0);
+    OllamaChat_BridgeStarters();
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty() && rateBlockedCalls == 1, "GR28b: refused at the ceiling, counted once");
+    g_GlobalMessagesPerMinute = 0;
+    OllamaChat_BridgeStarters();
+    Check(g_queue.size() == 1, "GR28b: sent once the ceiling allows");
+    answerAll();
+
+    offer(Kind::Wish, 0);  // the board holds no wish of this bot
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty() && starterRows.empty(), "GR28b: a wish no longer true is not sent");
+    offer(Kind::Answer, OllamaStarters::ANNOUNCE_MS + 1);
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty() && starterRows == std::vector<std::string>{"unheard"}, "GR28b: one that ran out is unheard");
+    StarterMgr::Listening.clear();
+    StarterMgr::Queue.clear();
+    g_GlobalMessagesPerMinute = 40;
 }
 
 void SilentTests()
@@ -1657,6 +1723,7 @@ int main()
         SplitTests();
         DrainTest();
         AdapterTests();
+        AnnounceTests();
         StateTests();
         BindingTests();
         g_queue.clear();

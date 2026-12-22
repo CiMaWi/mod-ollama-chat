@@ -7,6 +7,9 @@
 
 #include <atomic>
 #include <cstdio>
+#include <map>
+#include <random>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -38,6 +41,7 @@ void Check(bool ok, char const* what)
 constexpr uint64_t T0 = 1000000;
 
 bool Idle(uint32_t) { return false; }
+bool Always(Entry const&) { return true; }
 
 Entry Make(uint32_t bot, Kind kind, Scope where, uint64_t at, std::string detail = {})
 {
@@ -58,14 +62,14 @@ void OneOffer()
     Inbox inbox;
     Reader reader;
     inbox.Push(7, Make(11, Kind::Quest, Scope::Say, T0));
-    OllamaStarters::Pass pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + 10, 0, 2, Idle);
+    OllamaStarters::Pass pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + 10, 0, 2, Idle, Always);
     Check(pass.turns.size() == 1 && pass.turns[0].bot == 11, "offer: one queued offer, one turn");
     Check(!pass.turns.empty() && pass.turns[0].cause == Sentence(Kind::Quest), "offer: the cause is the sentence");
     Check(!pass.turns.empty() && pass.turns[0].where == Scope::Say, "offer: said aloud");
     Check(inbox.Since(7, reader.Mark(7)).empty(), "mark: nothing after the mark");
-    pass = reader.Take(7, inbox.Since(7, 0), T0 + 20, 0, 2, Idle);
+    pass = reader.Take(7, inbox.Since(7, 0), T0 + 20, 0, 2, Idle, Always);
     Check(pass.turns.empty(), "mark: an entry is read once, even when offered again");
-    Check(reader.Take(8, inbox.Since(8, reader.Mark(8)), T0 + 20, 0, 2, Idle).turns.empty(),
+    Check(reader.Take(8, inbox.Since(8, reader.Mark(8)), T0 + 20, 0, 2, Idle, Always).turns.empty(),
           "listener: another listener's queue is not this one's");
 }
 
@@ -78,7 +82,7 @@ void Scopes()
     inbox.Push(7, Make(3, Kind::Ask, Scope::Yell, T0));
     inbox.Push(7, Make(4, Kind::Wish, Scope::Party, T0, "errand"));
     inbox.Push(7, Make(5, Kind::Ask, Scope::Whisper, T0));
-    OllamaStarters::Pass const pass = reader.Take(7, inbox.Since(7, 0), T0 + 1, 0, 8, Idle);
+    OllamaStarters::Pass const pass = reader.Take(7, inbox.Since(7, 0), T0 + 1, 0, 8, Idle, Always);
     bool const five = pass.turns.size() == 5;
     Check(five, "scopes: five offers, five turns");
     if (!five)
@@ -117,7 +121,7 @@ void Cooldown()
         inbox.Push(7, Make(11, row.StarterKind, seen.Where, at));
     }
     Check(offered == 1, "cooldown: the second offer within the cooldown is dropped by the game");
-    Check(reader.Take(7, inbox.Since(7, 0), T0 + 1, 0, 2, Idle).turns.size() == 1,
+    Check(reader.Take(7, inbox.Since(7, 0), T0 + 1, 0, 2, Idle, Always).turns.size() == 1,
           "cooldown: one turn, none for the second");
 }
 
@@ -135,18 +139,18 @@ void Bounds()
     Reader reader;
     for (uint32_t bot = 1; bot <= 4; ++bot)
         inbox.Push(7, Make(bot, Kind::Level, Scope::Say, T0));
-    OllamaStarters::Pass pass = reader.Take(7, inbox.Since(7, 0), T0 + 1, 1, 2, Idle);
+    OllamaStarters::Pass pass = reader.Take(7, inbox.Since(7, 0), T0 + 1, 1, 2, Idle, Always);
     Check(pass.turns.size() == 1 && pass.capped == 3, "cap: one in flight, cap 2: one more turn, three capped");
 
     inbox.Push(7, Make(5, Kind::Level, Scope::Say, T0));
     inbox.Push(7, Make(6, Kind::Level, Scope::Say, T0));
     inbox.Push(7, Make(6, Kind::Kill, Scope::Say, T0));
-    pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + 1, 0, 8, [](uint32_t bot) { return bot == 5; });
+    pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + 1, 0, 8, [](uint32_t bot) { return bot == 5; }, Always);
     Check(pass.turns.size() == 1 && pass.turns[0].bot == 6 && pass.busy == 2,
           "busy: a busy bot and a bot's second offer in one pass make no turn");
 
     inbox.Push(7, Make(9, Kind::Level, Scope::Say, T0));
-    pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + OllamaStarters::STALE_MS + 1, 0, 8, Idle);
+    pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + OllamaStarters::STALE_MS + 1, 0, 8, Idle, Always);
     Check(pass.turns.empty() && pass.stale == 1, "stale: an old entry makes no turn");
 
     inbox.Push(7, Make(9, Kind::Answer, Scope::Whisper, T0, std::string(200, 'x')));
@@ -158,6 +162,154 @@ void Bounds()
 
     reader.Retain({8});
     Check(reader.Mark(7) == 0, "reader: a listener gone forgets its mark");
+}
+
+// GR28b (GR.22): an announcement that meets a busy bot or the cap waits its turn, is offered before new entries,
+// is let go when it is no longer true and written as unheard when it runs out
+void Announcements()
+{
+    Check(OllamaStarters::Announces(Kind::Wish) && OllamaStarters::Announces(Kind::Suggest) &&
+              OllamaStarters::Announces(Kind::Ask) && OllamaStarters::Announces(Kind::Answer) &&
+              !OllamaStarters::Announces(Kind::Kill) && !OllamaStarters::Announces(Kind::Praise),
+          "announce: wish, suggest, ask and answer, nothing else");
+    Inbox inbox;
+    Reader reader;
+    bool held = true;
+    auto const busy = [&held](uint32_t bot) { return held && bot == 4; };
+    inbox.Push(7, Make(4, Kind::Wish, Scope::Party, T0, "errand"));
+    OllamaStarters::Pass pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + 1, 0, 2, busy, Always);
+    Check(pass.turns.empty() && pass.waiting == 1 && pass.busy == 0 && reader.Waits(7) == 1,
+          "announce: a busy bot's wish waits");
+    held = false;
+    inbox.Push(7, Make(4, Kind::Kill, Scope::Say, T0 + 100));
+    pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + 200, 0, 2, busy, Always);
+    Check(pass.turns.size() == 1 && pass.turns[0].entry.StarterKind == Kind::Wish && pass.busy == 1 &&
+              reader.Waits(7) == 0,
+          "announce: said at the next pass, before the new chatter");
+    if (pass.turns.size() != 1)
+        return;
+
+    // Refused for now (the conversation waits for an answer): it comes back, chatter does not
+    OllamaStarters::Turn const wish = pass.turns[0];
+    reader.Return(7, wish, false);
+    OllamaStarters::Turn kill = wish;
+    kill.entry.StarterKind = Kind::Kill;
+    reader.Return(7, kill, false);
+    Check(reader.Waits(7) == 1, "return: the announcement waits again, chatter is gone");
+    pass = reader.Take(7, {}, T0 + 300, 0, 2, Idle, Always);
+    Check(pass.turns.size() == 1 && !pass.turns[0].ceiled, "return: offered again with no new entry");
+    reader.Return(7, pass.turns.empty() ? wish : pass.turns[0], true);
+    pass = reader.Take(7, {}, T0 + 400, 2, 2, Idle, Always);
+    Check(pass.turns.empty() && pass.waiting == 1, "cap: an announcement waits at the cap");
+    pass = reader.Take(7, {}, T0 + 500, 0, 2, Idle, Always);
+    Check(pass.turns.size() == 1 && pass.turns[0].ceiled, "ceiling: the entry remembers it was counted");
+
+    reader.Return(7, wish, false);
+    pass = reader.Take(7, {}, T0 + OllamaStarters::ANNOUNCE_MS, 0, 2, Idle, Always);
+    Check(pass.turns.size() == 1 && pass.unheard.empty(), "age: still said at ANNOUNCE_MS");
+    reader.Return(7, wish, false);
+    pass = reader.Take(7, {}, T0 + OllamaStarters::ANNOUNCE_MS + 1, 0, 2, Idle, Always);
+    Check(pass.turns.empty() && pass.unheard.size() == 1 && reader.Waits(7) == 0, "age: after it, unheard");
+
+    reader.Return(7, wish, false);
+    pass = reader.Take(7, {}, T0 + 600, 0, 2, Idle, [](Entry const&) { return false; });
+    Check(pass.turns.empty() && pass.unheard.empty() && reader.Waits(7) == 0, "truth: an untrue one is let go");
+
+    reader.Return(7, wish, false);
+    reader.Retain({8});
+    Check(reader.Waits(7) == 0, "reader: a listener gone forgets what waited");
+}
+
+// The invariants over generated sequences of entries, busy bots, refusals and answers: every announcement ends said,
+// no longer true or unheard, never twice and never after ANNOUNCE_MS; one bot never holds two turns; the cap holds
+void Sequences()
+{
+    constexpr uint32_t BOTS = 4;
+    constexpr uint32_t LISTENERS = 2;
+    constexpr Kind KINDS[] = {Kind::Wish, Kind::Suggest, Kind::Ask, Kind::Answer, Kind::Kill, Kind::Loot};
+    bool once = true, inTime = true, oneEach = true, capHeld = true, all = true, fresh = true;
+    uint32_t said = 0, untrue = 0, unheard = 0;
+    for (uint32_t seed = 1; seed <= 400; ++seed)
+    {
+        std::mt19937 random(seed);
+        auto const roll = [&random](uint32_t bound) { return random() % bound; };
+        uint32_t const cap = 1 + roll(3);
+        Reader reader;
+        std::map<uint32_t, uint32_t> turns;  // bot -> passes until its turn is answered
+        std::map<uint64_t, uint32_t> ends;   // announcement's Seq -> how often it ended
+        std::set<uint64_t> announced, offered, gone;
+        uint64_t seq = 0;
+        uint64_t now = T0;
+        for (uint32_t step = 0; step < 90; ++step)
+        {
+            now += 100 + roll(step < 60 ? 4000 : 9000);
+            for (auto it = turns.begin(); it != turns.end();)
+                if (step >= 60 || !--it->second)
+                    it = turns.erase(it);
+                else
+                    ++it;
+            for (uint32_t listener = 0; listener < LISTENERS; ++listener)
+            {
+                std::vector<Entry> entries;
+                for (uint32_t count = step < 60 ? roll(3) : 0; count; --count)
+                {
+                    Entry entry = Make(1 + roll(BOTS), KINDS[roll(6)], Scope::Say, now - roll(2000));
+                    entry.Seq = ++seq;
+                    if (OllamaStarters::Announces(entry.StarterKind))
+                        announced.insert(entry.Seq);
+                    entries.push_back(entry);
+                }
+                auto const busy = [&turns](uint32_t bot) { return turns.count(bot) != 0; };
+                auto const still = [&](Entry const& entry)
+                {
+                    if (step < 60 && !roll(12) && gone.insert(entry.Seq).second)
+                        ++ends[entry.Seq];
+                    return gone.count(entry.Seq) == 0;
+                };
+                OllamaStarters::Pass const pass = reader.Take(listener, entries, now,
+                                                              static_cast<uint32_t>(turns.size()), cap, busy, still);
+                for (Entry const& entry : pass.unheard)
+                {
+                    ++ends[entry.Seq];
+                    ++unheard;
+                }
+                for (OllamaStarters::Turn const& turn : pass.turns)
+                {
+                    if (!OllamaStarters::Announces(turn.entry.StarterKind))
+                    {
+                        fresh = fresh && offered.insert(turn.entry.Seq).second &&
+                                now <= turn.entry.AtMs + OllamaStarters::STALE_MS;
+                    }
+                    oneEach = oneEach && !turns.count(turn.bot);
+                    inTime = inTime && now <= turn.entry.AtMs + OllamaStarters::ANNOUNCE_MS;
+                    if (step < 60 && !roll(4))
+                    {
+                        reader.Return(listener, turn, !roll(2));
+                        continue;
+                    }
+                    turns[turn.bot] = 1 + roll(6);
+                    capHeld = capHeld && turns.size() <= cap;
+                    if (OllamaStarters::Announces(turn.entry.StarterKind))
+                    {
+                        ++ends[turn.entry.Seq];
+                        ++said;
+                    }
+                }
+            }
+        }
+        for (uint64_t const id : announced)
+            all = all && ends.count(id);
+        for (auto const& [id, times] : ends)
+            once = once && times == 1 && announced.count(id);
+        untrue += static_cast<uint32_t>(gone.size());
+    }
+    Check(all, "sequences: every announcement ends said, no longer true or unheard");
+    Check(once, "sequences: never twice");
+    Check(inTime, "sequences: nothing is said after ANNOUNCE_MS");
+    Check(oneEach, "sequences: one bot never holds two turns");
+    Check(capHeld, "sequences: the cap holds");
+    Check(fresh, "sequences: chatter is offered once and never stale");
+    Check(said > 100 && untrue > 100 && unheard > 100, "sequences: all three ends are met");
 }
 
 // The turn on the wire (bridge/game README, *Turns without a human line*): the cause in place of text, no speakerGuid,
@@ -267,6 +419,8 @@ int main()
     Cooldown();
     Gates();
     Bounds();
+    Announcements();
+    Sequences();
     Wire();
     Threads();
     if (g_failed)
