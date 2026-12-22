@@ -17,6 +17,7 @@
 // without game types: tests/bridge-chains-selftest.cpp searches random conversations for a line that breaks it.
 // The invariants, whatever the router answers and however late or often:
 // - a chain holds at most `bound` lines (OllamaChat.BotConversation.MaxChainDepth);
+// - a line gets at most one answer, so a chain never branches;
 // - no bot answers its own line, nor the same bot twice in a chain;
 // - nothing is routed, answered or said where no person hears the scope;
 // - a person's line in the scope ends every chain that began before it;
@@ -34,9 +35,11 @@ struct Line
     uint32_t answers = 0;  // the bot whose line it answers; 0: a person's line, or a starter
 };
 
-// The lines said so far, by value: the route request and the turn that answers it carry their own copy
+// The lines said so far, by value: the route request and the turn that answers it carry their own copy. What the
+// copies share (which line has its answer) Talk keeps by the id
 struct Chain
 {
+    uint64_t id = 0;
     std::string scope;  // the module's conversation scope key
     uint64_t beganMs = 0;
     uint64_t lastMs = 0;
@@ -58,6 +61,7 @@ enum class Stop
     Depth,    // the chain is full
     Budget,   // the scope's minute is spent
     Stale,    // the line to answer is older than STALE_MS
+    Taken,    // the line has its answer, said or under way
     Itself,   // the bot's own line
     Twice,    // the bot answered that bot in this chain before
     Closed    // the turn could not be opened
@@ -68,6 +72,7 @@ struct Scope
 {
     bool heard = false;     // a person perceives it now
     bool waits = false;     // a person's line in it waits for its answer
+    bool taken = false;     // the chain's last line has its answer
     uint64_t personMs = 0;  // when a person last spoke in it; 0: not lately
     uint32_t chatter = 0;   // Chatter::Count
 };
@@ -93,6 +98,9 @@ inline Stop Judge(Step step, Chain const& chain, uint32_t bot, Scope const& scop
 
     if (step == Step::Answer && nowMs > chain.lastMs + OllamaStarters::STALE_MS)
         return Stop::Stale;
+
+    if (step == Step::Answer && scope.taken)
+        return Stop::Taken;
 
     uint32_t const last = chain.lines.back().bot;
     if (!bot || bot == last)
@@ -123,7 +131,7 @@ public:
     {
         if (chatter)
             _chatter.WentOut(scope, bot, nowMs);
-        return {scope, nowMs, nowMs, {{bot, 0}}};
+        return {++_lastId, scope, nowMs, nowMs, {{bot, 0}}};
     }
 
     Stop Route(Chain const& chain, bool heard, bool waits, uint32_t bound, uint64_t nowMs) const
@@ -131,7 +139,8 @@ public:
         return Judge(Step::Route, chain, 0, Facts(chain, heard, waits, nowMs), bound, nowMs);
     }
 
-    // The router named the bot; open(): submits its turn, false when it cannot. Only an opened turn takes a place
+    // The router named the bot; open(): submits its turn, false when it cannot. Only an opened turn takes a place and
+    // the line it answers; the line stays taken when the turn then says nothing
     template <class Open>
     Stop Answer(Chain const& chain, uint32_t bot, bool heard, bool waits, uint32_t bound, uint64_t nowMs,
                 Open const& open)
@@ -144,6 +153,10 @@ public:
             return Stop::Closed;
 
         _chatter.Opened(chain.scope, bot, {}, nowMs);
+        // An older mark's line is stale, so it can stop nothing any more
+        std::erase_if(_taken,
+                      [nowMs](auto const& mark) { return nowMs > mark.second.atMs + OllamaStarters::STALE_MS; });
+        _taken[chain.id] = {chain.lines.size(), nowMs};
         return Stop::None;
     }
 
@@ -165,11 +178,22 @@ private:
     Scope Facts(Chain const& chain, bool heard, bool waits, uint64_t nowMs) const
     {
         auto const person = _persons.find(chain.scope);
-        return {heard, waits, person == _persons.end() ? 0 : person->second, _chatter.Count(chain.scope, nowMs)};
+        auto const taken = _taken.find(chain.id);
+        return {heard, waits, taken != _taken.end() && taken->second.lines >= chain.lines.size(),
+                person == _persons.end() ? 0 : person->second, _chatter.Count(chain.scope, nowMs)};
     }
+
+    // The chain's length when its last line got its answer, and when that answer's turn opened
+    struct Mark
+    {
+        std::size_t lines;
+        uint64_t atMs;
+    };
 
     Chatter& _chatter;
     std::unordered_map<std::string, uint64_t> _persons;
+    std::unordered_map<uint64_t, Mark> _taken;  // by the chain's id
+    uint64_t _lastId = 0;
 };
 }  // namespace OllamaChains
 

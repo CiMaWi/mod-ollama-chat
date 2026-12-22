@@ -56,6 +56,7 @@ struct Out
     int parent;
     uint64_t atMs;
     bool budgeted;
+    int root;  // the chain's first line
     bool routed = false;
 };
 
@@ -239,8 +240,9 @@ private:
             _talk.Said(turn.chain, turn.bot, _nowMs);
         }
 
-        _lines.push_back({turn.scope, turn.bot, turn.line, _nowMs, turn.chatter});
-        int const line = static_cast<int>(_lines.size()) - 1;
+        int const line = static_cast<int>(_lines.size());
+        _lines.push_back(
+            {turn.scope, turn.bot, turn.line, _nowMs, turn.chatter, turn.line < 0 ? line : _lines[turn.line].root});
         ++_seen.lines;
         Judge(line, waits);
 
@@ -282,21 +284,27 @@ private:
         if (waits)
             _fault = "an answer beside a person's waiting line";
 
-        uint32_t depth = 1;
-        int root = line;
-        while (_lines[root].parent >= 0)
+        // The whole chain, not only this line's own ancestors: a second answer to one line counts too
+        uint32_t depth = 0;
+        for (int other = 0; other <= line; ++other)
         {
-            root = _lines[root].parent;
+            if (_lines[other].root != out.root)
+                continue;
+
             ++depth;
-            int const parent = _lines[root].parent;
-            if (parent >= 0 && _lines[root].bot == out.bot && _lines[parent].bot == answered)
+            int const parent = _lines[other].parent;
+            if (other == line || parent < 0)
+                continue;
+            if (parent == out.parent)
+                _fault = "a line is answered twice";
+            if (_lines[other].bot == out.bot && _lines[parent].bot == answered)
                 _fault = "a bot answers the same bot twice in a chain";
         }
         if (depth > _bound)
             _fault = "a chain of " + std::to_string(depth) + " lines";
         _seen.full += depth == _bound;
         for (auto const& [scope, atMs] : _persons)
-            if (scope == out.scope && atMs >= _lines[root].atMs)
+            if (scope == out.scope && atMs >= _lines[out.root].atMs)
                 _fault = "an answer after a person spoke";
     }
 
@@ -337,8 +345,8 @@ void SearchForACounterexample()
         Check(seen.routes[stop] > 100,
               "search: every reason not to route occurs: " + std::to_string(static_cast<int>(stop)) + " " +
                   std::to_string(seen.routes[stop]) + " times");
-    for (Stop const stop :
-         {Stop::None, Stop::Unheard, Stop::Person, Stop::Budget, Stop::Stale, Stop::Itself, Stop::Twice, Stop::Closed})
+    for (Stop const stop : {Stop::None, Stop::Unheard, Stop::Person, Stop::Budget, Stop::Stale, Stop::Taken,
+                            Stop::Itself, Stop::Twice, Stop::Closed})
         Check(seen.opens[stop] > 100,
               "search: every reason not to answer occurs: " + std::to_string(static_cast<int>(stop)) + " " +
                   std::to_string(seen.opens[stop]) + " times");
@@ -366,6 +374,25 @@ void TwoLinesThenSilence()
     Check(talk.Route(chain, true, false, DEFAULT_LINES, at + 4000) == Stop::Depth, "chain: then silence");
     Check(talk.Route(chain, true, false, 3, at + 4000) == Stop::None, "chain: a wider bound goes on");
     Check(talk.Route(talk.Began("party", 1, false, at), true, false, 0, at) == Stop::Depth, "chain: bound 0, no talk");
+}
+
+// The router's answer comes twice, before and after the first one is said: one line, one answer
+void OneAnswerToALine()
+{
+    OllamaStarters::Reader reader;
+    Talk talk(reader.Said());
+    uint64_t const at = 1000000;
+    Chain const routed = talk.Began("party", 1, false, at);
+    auto const fails = [] { return false; };
+    Check(talk.Answer(routed, 2, true, false, 3, at, fails) == Stop::Closed, "taken: a turn that fails takes nothing");
+    Chain said = routed;
+    Check(talk.Answer(routed, 2, true, false, 3, at + 1000, Opens) == Stop::None, "taken: the first answer opens");
+    Check(talk.Answer(routed, 3, true, false, 3, at + 2000, Opens) == Stop::Taken, "taken: not another beside it");
+    talk.Said(said, 2, at + 3000);
+    Check(talk.Answer(routed, 2, true, false, 3, at + 4000, Opens) == Stop::Taken, "taken: nor once it is said");
+    Chain const other = talk.Began("party", 4, false, at + 4000);
+    Check(talk.Answer(other, 2, true, false, 3, at + 4000, Opens) == Stop::None, "taken: another chain is free");
+    Check(talk.Answer(said, 1, true, false, 3, at + 5000, Opens) == Stop::None, "taken: the answer may be answered");
 }
 
 // A person speaks while Bert's answer is under way: it is not said; the reply to the person begins a new chain
@@ -408,6 +435,7 @@ int main()
 {
     SearchForACounterexample();
     TwoLinesThenSilence();
+    OneAnswerToALine();
     ThePersonWins();
     OneBudget();
     if (g_failed)
