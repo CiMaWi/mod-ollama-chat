@@ -242,8 +242,6 @@ const char* ChatChannelSourceLocalStr[] = {"Undefined", "Say", "Party", "Raid", 
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return {}; }
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const&, OllamaBridge::Request const&) { return {}; }
-std::string ProcessLlmResponse(std::string const& text, std::string const&, uint32_t*, uint32_t) { return text; }
-std::string Roleplay_FilterMetaTerms(std::string const& text) { return text; }
 bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}

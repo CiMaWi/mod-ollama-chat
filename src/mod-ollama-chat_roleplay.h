@@ -15,7 +15,7 @@ class Player;
 //                  other faction.
 //   class voice -- worldview: what this character NOTICES about a scene.
 //
-// Strictness 0 = flavour only, 1 = in character with meta terms filtered,
+// Strictness 0 = flavour only, 1 = in character,
 // 2 = hard in character with mechanical numbers described rather than quoted,
 // 3 = in world: as 2, and the instruction is worded without naming the things
 //     it forbids.
@@ -26,10 +26,6 @@ void Roleplay_Load();     // seed defaults from conf, then overlay DB rows
 // The prompt fragment describing how this character speaks and what they
 // notice. Empty when roleplay mode is off.
 std::string Roleplay_BuildVoicePrompt(Player* bot);
-
-// Strip out-of-world vocabulary ("dps", "nerf", "proc", "respec", ...).
-// Applied at strictness >= 1.
-std::string Roleplay_FilterMetaTerms(const std::string& text);
 
 // True when the two players could not understand each other in-game and
 // roleplay mode is configured to respect that.

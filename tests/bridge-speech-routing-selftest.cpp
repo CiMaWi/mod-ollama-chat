@@ -193,12 +193,6 @@ OllamaBridge::DispatchGuard gameGuard;
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return config; }
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const&, OllamaBridge::Request const&) { return apiResult; }
-// The legacy clamp stand-in cuts at maxLen, so a bridge path that still clamped would lose its second message.
-std::string ProcessLlmResponse(std::string const& text, std::string const&, uint32_t*, uint32_t maxLen)
-{
-    return maxLen && text.size() > maxLen ? text.substr(0, maxLen) : text;
-}
-std::string Roleplay_FilterMetaTerms(std::string const& text) { return text; }
 bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player* player) { return player->group != nullptr; }
 void OllamaWorldSnapshot::Build() {}
@@ -480,7 +474,7 @@ void SpeechTests()
         {"#follow\\\\stay", "follow\\\\stay"},
         {std::string(4096, '#') + "follow", "follow"},
         {std::string(4096, '#'), "#"},
-        {"# ", "# "},
+        {"# ", "#"},
         {"follow", "follow"},
         {"stay && follow", "stay && follow"},
         {"follow\\\\stay", "follow\\\\stay"},

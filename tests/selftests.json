@@ -125,6 +125,7 @@
                 "deps"
             ],
             "sources": [
+                "src/mod-ollama-chat_response.cpp",
                 "src/mod-ollama-chat_bridge.cpp",
                 "src/mod-ollama-chat_bridge_world.cpp",
                 "src/mod-ollama-chat_bridge_channel.cpp",
@@ -181,6 +182,7 @@
                 "deps"
             ],
             "sources": [
+                "src/mod-ollama-chat_response.cpp",
                 "src/mod-ollama-chat_bridge.cpp",
                 "src/mod-ollama-chat_bridge_world.cpp",
                 "src/mod-ollama-chat_bridge_channel.cpp",
@@ -254,6 +256,7 @@
                 "deps"
             ],
             "sources": [
+                "src/mod-ollama-chat_response.cpp",
                 "src/mod-ollama-chat_bridge.cpp",
                 "src/mod-ollama-chat_bridge_world.cpp",
                 "src/mod-ollama-chat_bridge_channel.cpp",
@@ -295,6 +298,18 @@
                 "{playerbots}/src/Ai/World/Rpg"
             ],
             "success": "PASS: \\d+ checks passed"
+        },
+        {
+            "file": "client-text-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot",
+                "deps"
+            ],
+            "sources": [
+                "src/mod-ollama-chat_response.cpp"
+            ],
+            "success": "PASS \\d+ client text checks"
         }
     ]
 }

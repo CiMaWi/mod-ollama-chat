@@ -25,8 +25,6 @@
 namespace
 {
 unsigned checks = 0;
-unsigned cleanupCalls = 0;
-unsigned filterCalls = 0;
 unsigned routeCalls = 0;
 unsigned governorCalls = 0;
 unsigned recordCalls = 0;
@@ -35,8 +33,6 @@ unsigned revokeOnObserve = 0;
 unsigned changeScopeOnObserve = 0;
 unsigned scopeChange = 0;
 void ChangeScope();
-bool filterEmpty = false;
-bool cleanupEmpty = false;
 OllamaBridge::DispatchGuard gameGuard;
 std::atomic<unsigned> apiCalls{0};
 std::mutex apiMutex;
@@ -47,7 +43,6 @@ bool throwApi = false;
 std::string routedText;
 std::vector<std::string> routed;  // LC10: every routed message, in order.
 unsigned routeFailAt = 0;         // LC10: the route call (1-based) that fails; 0 = none.
-uint32_t cleanupMaxLen = 0;       // LC10: the clamp bound the cleanup was asked for.
 bool adapterMode = false;
 bool secondBot = false;  // players[3] is a second bot of the group, sharing the first bot's AI double.
 unsigned findCalls = 0;  // LCB3c: game reads in adapter mode, to count captures.
@@ -308,17 +303,6 @@ OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const& settings, Ollama
         throw std::runtime_error("synthetic failure");
     return apiResult;
 }
-std::string ProcessLlmResponse(std::string const& text, std::string const&, uint32_t*, uint32_t maxLen)
-{
-    ++cleanupCalls;
-    cleanupMaxLen = maxLen;
-    return cleanupEmpty ? "" : text;
-}
-std::string Roleplay_FilterMetaTerms(std::string const& text)
-{
-    ++filterCalls;
-    return filterEmpty ? "" : text;
-}
 bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}
@@ -511,13 +495,11 @@ void Reset()
     apiBlocked = false;
     apiEntered = false;
     throwApi = false;
-    filterEmpty = cleanupEmpty = false;
-    cleanupCalls = filterCalls = routeCalls = governorCalls = recordCalls = observeCalls = revokeOnObserve = 0;
+    routeCalls = governorCalls = recordCalls = observeCalls = revokeOnObserve = 0;
     changeScopeOnObserve = scopeChange = 0;
     routedText.clear();
     routed.clear();
     routeFailAt = 0;
-    cleanupMaxLen = 999;
 }
 
 bool Submit(bool addressed = true, std::string memory = {}, int64_t lifetimeMs = 1000)
@@ -615,10 +597,9 @@ void AdmissionTests()
     auto done = Finish();
     Check(apiCalls == 1 && observedSettings.bridge.token == original.bridge.token,
           "worker uses immutable full snapshot");
-    Check(!cleanupCalls && !filterCalls, "worker skips world cleanup/filter");
     g_bridgeWorld.Configured(true, config.bridge, "epoch-2");
     g_bridgeGeneration = 0;
-    Check(!PrepareBridge(done) && !cleanupCalls && !routeCalls, "token reload rejects before cleanup");
+    Check(!PrepareBridge(done) && !routeCalls, "token reload rejects before delivery");
 }
 
 void CapacityTests()
@@ -750,10 +731,18 @@ void TerminalTests()
     Check(routeCalls == 1 && routedText == apiResult.text, "success text preserved");
     done = {};
     Reset();
-    Check(Submit(), "filtered admission");
+    apiResult.text = "the server poured ale";
+    Check(Submit(), "former forbidden word admission");
     done = Finish();
-    filterEmpty = true;
-    Check(PrepareBridge(done) && done.text == OllamaBridge::DispatchOutageText(), "world filtering yields outage");
+    Check(PrepareBridge(done), "former forbidden word prepared");
+    DeliverBridge(done, {});
+    Check(routeCalls == 1 && routedText == "the server poured ale", "former forbidden word delivered whole");
+    done = {};
+    Reset();
+    apiResult.text = "\xF0\x9F\x8D\xBA";
+    Check(Submit(), "emoji-only admission");
+    done = Finish();
+    Check(PrepareBridge(done) && done.text == OllamaBridge::DispatchOutageText(), "empty client text yields outage");
     done = {};
     Reset();
     Check(Submit(), "delayed admission");
@@ -781,7 +770,7 @@ void TerminalTests()
     Check(Submit(), "cancel admission");
     done = Finish();
     done.bridgeOutcome = WorldOutcome::Cancelled;
-    Check(!PrepareBridge(done) && !routeCalls && !cleanupCalls, "cancelled silent without cleanup");
+    Check(!PrepareBridge(done) && !routeCalls, "cancelled silent");
     done = {};
     Reset();
     Check(Submit(), "exception admission");
@@ -1534,8 +1523,7 @@ void SplitTests()
     g_TypingSimulationMaxDelay = 0;
     uint64_t const splits = g_bridgeSplit, refusals = g_bridgeRefusedLong;
     auto const before = std::chrono::steady_clock::now();
-    Check(PrepareBridge(done) && done.text == first && done.secondText == second && !cleanupMaxLen &&
-              g_MaxReplyLength == 240,
+    Check(PrepareBridge(done) && done.text == first && done.secondText == second && g_MaxReplyLength == 240,
           "LC10: the bridge path is not clamped; the reply is split at its sentence end");
     Check(done.deliverAt >= before + std::chrono::milliseconds(100 + reply.size()),
           "LC10: the typing delay covers the whole reply");
