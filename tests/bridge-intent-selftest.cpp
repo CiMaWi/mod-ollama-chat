@@ -99,7 +99,7 @@ void OldFormRefused()
                                                 {"stay", empty},
                                                 {"flee", empty},
                                                 {"regroup", empty},
-                                                {"attack_own_target", {{"targetGuid", "12"}}},
+                                                {"attack", {{"targetGuid", "12"}}},
                                                 {"pull", {{"targetGuid", "12"}}},
                                                 {"mark", {{"targetGuid", "12"}, {"icon", 7}}},
                                                 {"focus_healing", {{"targetGuid", "12"}}},
@@ -151,10 +151,10 @@ void WireRefusals()
     invalid(Json::array({{{"act", "stay"}, {"params", Json::array()}}}));
     invalid(Json::array({{{"act", "stay"}, {"params", Json::object()}, {"intent", "stay"}}}));
     invalid(Json::array({Step("stay", {{"command", "do flee"}})}));
-    invalid(Json::array({Step("attack_own_target", {{"target", "Hogger"}, {"targetGuid", "12"}})}));
+    invalid(Json::array({Step("attack", {{"target", "Hogger"}, {"targetGuid", "12"}})}));
     for (Json const& guid :
          {Json(12), Json("0"), Json("01"), Json("-12"), Json("12;stay"), Json("18446744073709551616"), Json(" 12")})
-        invalid(Json::array({Step("attack_own_target", {{"targetGuid", guid}})}));
+        invalid(Json::array({Step("attack", {{"targetGuid", guid}})}));
     invalid(Json::array({Step("focus_healing")}));
     for (Json const& icon : {Json(-1), Json(8), Json("8"), Json("Skull")})
         invalid(Json::array({Step("mark", {{"target", "Hogger"}, {"icon", icon}})}));
@@ -197,7 +197,7 @@ void ActCodes()
         {"meet_at", {Intent::MeetAt, {{"place", "you"}}}},
         {"formation", {Intent::Formation, {{"shape", "line"}}}},
         {"focus_healing", {Intent::FocusHealing, {{"targetGuid", "12"}}}},
-        {"attack_own_target", {Intent::AttackOwnTarget, {{"target", "Hogger"}}}}};
+        {"attack", {Intent::Attack, {{"target", "Hogger"}}}}};
     std::size_t seen = 0;
     for (auto const& row : Abilities().rows)
     {

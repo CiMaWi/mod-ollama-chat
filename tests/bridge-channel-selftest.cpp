@@ -1281,10 +1281,10 @@ void Stepped()
           "a unit and a quest by id");
     auto const named =
         Decoded(Json::array({Step("quest", {{"quest", "The Collector"}}),
-                             Step("attack_own_target", {{"target", std::string(ChannelMaxPlaceName, 'a')}})}),
+                             Step("attack", {{"target", std::string(ChannelMaxPlaceName, 'a')}})}),
                 "names decode");
     Check(named[0].questName == "The Collector" && !named[0].questId &&
-              named[1].intent == PlayerbotBridge::Intent::AttackOwnTarget &&
+              named[1].intent == PlayerbotBridge::Intent::Attack &&
               named[1].targetName.size() == ChannelMaxPlaceName,
           "a quest by title, a unit by a name of the longest length");
     auto const choices = Decoded(

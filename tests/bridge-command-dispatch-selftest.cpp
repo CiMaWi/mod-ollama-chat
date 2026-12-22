@@ -180,7 +180,7 @@ struct Fixture
         j["steps"] = std::move(steps);
         return j.dump();
     }
-    std::string Attack(std::string const& id) const { return Command(id, "attack_own_target", {{"targetGuid", "44"}}); }
+    std::string Attack(std::string const& id) const { return Command(id, "attack", {{"targetGuid", "44"}}); }
     std::string Mark(std::string const& id) const
     {
         return Command(id, "mark", {{"targetGuid", "44"}, {"icon", "triangle"}});
@@ -296,7 +296,7 @@ void StepVerbs()
     Check(f.probe.calls == 1 && f.probe.grants == 1 && f.probe.mutations == 1, "one authorized attack");
     Check(f.probe.controller == 22 && f.probe.group == 33, "executor gets the captured route and guard");
     auto const* step = &f.probe.order->steps.front();
-    Check(f.probe.order->steps.size() == 1 && step->intent == Intent::AttackOwnTarget && step->targetGuid == 44,
+    Check(f.probe.order->steps.size() == 1 && step->intent == Intent::Attack && step->targetGuid == 44,
           "the attack's step and its target");
     Check(f.Result(receipt, "attack-1") == "applied", "attack receipt");
     f.Advance(CommandRate::IntervalMs);
@@ -415,7 +415,7 @@ void ActMatrix()
                                               {"meet_at", {{"place", "you"}}},
                                               {"formation", {{"shape", "close"}}},
                                               {"focus_healing", {{"targetGuid", "44"}}},
-                                              {"attack_own_target", {{"targetGuid", "44"}}}};
+                                              {"attack", {{"targetGuid", "44"}}}};
     std::size_t delivered = 0;
     for (auto const& row : Abilities().rows)
     {
@@ -438,7 +438,7 @@ void ActMatrix()
         ++delivered;
     }
     Check(delivered == rows.size(), "every act of the matrix delivered");
-    std::pair<char const*, Json> const old[] = {{"attack_own_target", Json::object()},
+    std::pair<char const*, Json> const old[] = {{"attack", Json::object()},
                                                 {"mark", {{"targetGuid", "44"}, {"icon", 3}}},
                                                 {"follow", Json::object()},
                                                 {"stay", {{"standing", true}}},

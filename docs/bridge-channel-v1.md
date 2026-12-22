@@ -50,7 +50,7 @@ syntax is built. A staged proposal reserves its effect id before any possible la
 `Receive` is NEVER an execution grant. Playerbots' gate re-resolves GUIDs and names, actual current controller/group,
 target observation/eligibility, map/phase/pathability, and the world thread rate and activation/deadline, at the
 actual execution seam. Proposed text
-must not enter order parsing. Acts: attack_own_target, mark, flee and position are one-time moves;
+must not enter order parsing. Acts: attack, mark, flee and position are one-time moves;
 follow, stay, formation and focus_healing are lasting actions the bot takes itself (LC.36): one holds
 until the bot changes or reverts it, or playerbots' own group and master resets end it, exactly as the matching
 playerbots command would. The module keeps no record of them, restores nothing and holds no step back; a later
@@ -96,7 +96,7 @@ LC3b, the stepped command (abilities `names` and `steps`): a `command` with `ste
 meet_at) or, for `position`, the spot `"x,y,z,map"` (three finite decimal numbers and a map id, nothing else); a
 `choice` parameter as one of the row's choice words (an icon by its word, `star` .. `skull`, not 0-7: one
 catalogue-driven rule). Names and places are 1..64 bytes without control characters. A
-topic, a word without an act row (regroup, pull, assign_role, dungeon_clear), a missing or an extra key
+topic, a word without an act row (such as regroup, assign_role, dungeon_clear), a missing or an extra key
 are `invalid_input`. The issuer, bot and group are the scope's for every step. The order takes one command id,
 one rate slot and one authorization: the module builds one playerbots order per step and calls the span
 `Execute` once; playerbots' gate resolves each name among what the bot perceives or knows, checks visibility,

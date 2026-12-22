@@ -305,7 +305,7 @@ ChannelCommand ValidCmd(Intent intent)
 
 // The acts of the old one-order path, each sent as a one-step order.
 Intent const kActs[] = {
-    Intent::AttackOwnTarget, Intent::Mark,      Intent::Follow,       Intent::Stay,       Intent::Flee,
+    Intent::Attack, Intent::Mark,      Intent::Follow,       Intent::Stay,       Intent::Flee,
     Intent::Formation,       Intent::FocusHealing, Intent::GoTo,       Intent::Quest,
     Intent::Errands,         Intent::SetHearth, Intent::GrindHere,    Intent::GatherHere, Intent::MeetAt,
     Intent::PausePlan,       Intent::ResumePlan};

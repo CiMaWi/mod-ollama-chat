@@ -93,7 +93,7 @@ inline OllamaBridge::AbilityIndex TestAbilityIndex()
 }
 
 // LC3b: the double with the acts a stepped command needs for every parameter form, inserted after go_to (rows 3-8;
-// the topics follow from row 9): stay, quest, meet_at, formation, focus_healing, attack_own_target.
+// the topics follow from row 9): stay, quest, meet_at, formation, focus_healing, attack.
 // TestAbilityIndex stays as it is: the selftests pin its seventeen rows by position.
 inline OllamaBridge::AbilityIndex TestStepAbilityIndex()
 {
@@ -123,7 +123,7 @@ inline OllamaBridge::AbilityIndex TestStepAbilityIndex()
             {{"shape", "choice", "The formation.", {"close", "spread", "line"}, AbilityField::Shape}}),
         act(PlayerbotBridge::Intent::FocusHealing, "focus_healing",
             {{"target", "unit", "Whom to heal first.", {}, AbilityField::Target}}),
-        act(PlayerbotBridge::Intent::AttackOwnTarget, "attack_own_target",
+        act(PlayerbotBridge::Intent::Attack, "attack",
             {{"target", "unit", "What to attack.", {}, AbilityField::Target}}),
     };
     index.rows.insert(index.rows.begin() + 3, std::begin(acts), std::end(acts));
