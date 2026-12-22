@@ -10,7 +10,7 @@
 // World-only production typed effect adapter. WorldChannel::Update calls it synchronously with the post-map-join
 // phase, after the channel's epoch, route, deadline, rate and replay joins. It resolves every game fact afresh by
 // GUID, keeps no pointer, phase or callback past the call and hands one typed order to the playerbots boundary,
-// which calls authorize once immediately before its single mutation. LC.36: follow, stay, formation, save mana and
+// which calls authorize once immediately before its single mutation. LC.36: follow, stay, formation and
 // focus heal are actions the bot takes itself; they hold until the bot changes them or playerbots' own group and
 // master resets end them, so the module keeps no record of them and restores nothing.
 namespace OllamaBridge
@@ -162,7 +162,6 @@ private:
             // OrderField::Shape: the index of the choice plus one (None without a shape).
             order.Shape = step.shape ? static_cast<PlayerbotBridge::FormationShape>(*step.shape + 1)
                                      : PlayerbotBridge::FormationShape::None;
-            order.Enabled = step.enabled.value_or(false);
             order.ItemName = step.itemName;  // LC16c: OrderField ItemName, SpellName, Choice (its index), Count.
             order.SpellName = step.spellName;
             order.Choice = step.choice.value_or(0);

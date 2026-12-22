@@ -51,7 +51,7 @@ syntax is built. A staged proposal reserves its effect id before any possible la
 target observation/eligibility, map/phase/pathability, and the world thread rate and activation/deadline, at the
 actual execution seam. Proposed text
 must not enter order parsing. Acts: attack_own_target, mark, flee and position are one-time moves;
-follow, stay, formation, save_mana and focus_healing are lasting actions the bot takes itself (LC.36): one holds
+follow, stay, formation and focus_healing are lasting actions the bot takes itself (LC.36): one holds
 until the bot changes or reverts it, or playerbots' own group and master resets end it, exactly as the matching
 playerbots command would. The module keeps no record of them, restores nothing and holds no step back; a later
 action of the same part simply replaces the earlier one. The goal acts (WT18b) hand the

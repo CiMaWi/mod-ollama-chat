@@ -117,7 +117,6 @@ enum class AbilityField : uint8_t  // PlayerbotBridge::OrderField: the order fie
     PlaceName,
     QuestId,
     Shape,
-    Enabled,
     ItemName,  // LC16c: an item or a spell by name (Place's text rules), a choice by its word, a count 1..1000.
     SpellName,
     Choice,

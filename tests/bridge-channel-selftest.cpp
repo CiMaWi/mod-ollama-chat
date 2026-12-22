@@ -1261,7 +1261,7 @@ std::vector<ChannelStep> Decoded(Json steps, char const* label)
 
 void Stepped()
 {
-    Check(SetAbilityIndex(TestStepAbilityIndex()) > 0 && Abilities().rows.size() == 24, "the stepped double installs");
+    Check(SetAbilityIndex(TestStepAbilityIndex()) > 0 && Abilities().rows.size() == 23, "the stepped double installs");
     auto const three =
         Decoded(Json::array({Step("mark", {{"target", "Hogger"}, {"icon", "skull"}}),
                              Step("go_to", {{"place", "Goldshire"}}), Step("meet_at", {{"place", "you"}})}),
@@ -1288,11 +1288,11 @@ void Stepped()
               named[1].targetName.size() == ChannelMaxPlaceName,
           "a quest by title, a unit by a name of the longest length");
     auto const choices = Decoded(
-        Json::array({Step("formation", {{"shape", "line"}}), Step("save_mana", {{"enabled", false}}), Step("stay")}),
-        "choices and flags decode");
-    Check(choices[0].shape == 2 && choices[1].enabled == false && choices[2].intent == PlayerbotBridge::Intent::Stay &&
-              !choices[2].icon && !choices[2].shape && !choices[2].enabled,
-          "a shape as its choice's index, a flag as given, an act without parameters");
+        Json::array({Step("formation", {{"shape", "line"}}), Step("quest", {{"questId", 7}}), Step("stay")}),
+        "choices decode");
+    Check(choices[0].shape == 2 && choices[1].questId == 7 && choices[2].intent == PlayerbotBridge::Intent::Stay &&
+              !choices[2].icon && !choices[2].shape && !choices[2].questId,
+          "a shape as its choice's index, a quest by id, an act without parameters");
     {
         Fixture f;
         f.Open();
@@ -1339,8 +1339,6 @@ void Stepped()
         {Json::array({Step("focus_healing", {{"target", "Hog\tger"}})}), "a control character in a name"},
         {Json::array({Step("quest", {{"quest", " "}})}), "a blank title"},
         {Json::array({Step("go_to", {{"place", 7}})}), "a place is text"},
-        {Json::array({Step("save_mana", {{"enabled", "yes"}})}), "a flag is a boolean"},
-        {Json::array({Step("save_mana", {{"enabled", 1}})}), "a flag is no number"},
         {Json::array({Step("position", {{"place", "1,2,3,0"}})}), "position is no act (LC17e)"},
         {Json::array({Step("stay"), Step("chase")}), "one bad step refuses the order"},
     };
@@ -1524,7 +1522,7 @@ void OpenRows()
         Decoded(Json::array({cast, Step("mark", {{"target", "Hogger"}, {"icon", "skull"}})}), "an open act decodes");
     Check(open.size() == 2 && static_cast<uint8_t>(open[0].intent) == TestOpenAct &&
               open[0].itemName == "Hearthstone" && open[0].spellName == "Frost Nova" && open[0].count == 1000 &&
-              open[0].choice == 1 && !open[0].icon && !open[0].shape && !open[0].enabled && open[0].place.empty() &&
+              open[0].choice == 1 && !open[0].icon && !open[0].shape && open[0].place.empty() &&
               !open[0].targetGuid && open[0].targetName.empty() && open[1].intent == PlayerbotBridge::Intent::Mark &&
               open[1].icon == 7 && !open[1].choice && !open[1].count && open[1].itemName.empty(),
           "an item and a spell as named, a count as given, a choice as its index; the act beside it unchanged");

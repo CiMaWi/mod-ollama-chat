@@ -117,11 +117,6 @@ std::vector<ChannelStep> Steps(Json const& value)
                 case AbilityField::Shape:
                     step.shape = Choice(given, param);
                     break;
-                case AbilityField::Enabled:
-                    if (!given.is_boolean())
-                        throw std::runtime_error("invalid");
-                    step.enabled = given.get<bool>();
-                    break;
                 case AbilityField::ItemName:
                     step.itemName = Place(given);
                     break;
