@@ -8,13 +8,11 @@
 // --------------------------------------------------------------------------
 // Conversation governor.
 //
-// Three independent brakes, because bot chat fails in different ways (how long
+// Two independent brakes, because bot chat fails in different ways (how long
 // bots may talk to each other is mod-ollama-chat_bridge_chains.h):
 //
-//   1. The audience rule    -- bots only answer other bots while a real player
-//                              has spoken in that scope recently.
-//   2. Cooldowns and rates  -- stops one bot, or one crowd, dominating.
-//   3. Repetition scoring   -- stops the same line, and the same opener,
+//   1. Cooldowns and rates  -- stops one bot, or one crowd, dominating.
+//   2. Repetition scoring   -- stops the same line, and the same opener,
 //                              being said twice.
 //
 // All entry points are mutex-guarded; the dispatcher consults some of these
@@ -28,25 +26,6 @@
 std::string Governor_MakeScopeKey(const char* sourceName, uint32_t channelId,
                                   const std::string& channelName,
                                   uint32_t guildId, uint32_t groupOrZoneId);
-
-// --- the audience rule ----------------------------------------------------
-
-void Governor_NoteHumanMessage(const std::string& scopeKey);
-bool Governor_HasRecentHuman(const std::string& scopeKey);
-
-// --- open conversations ---------------------------------------------------
-
-// A bot that has already answered someone is in a conversation with them, and
-// the next thing that person says is a turn in it rather than ambient chatter.
-// This is what makes a bot keep talking after the opening exchange without
-// having to be named again every single line.
-//
-// Recorded per scope, so answering someone in party does not exempt this bot
-// from pacing in General. Only ever recorded against a real player.
-void Governor_NoteConversation(ObjectGuid botGuid, ObjectGuid playerGuid,
-                               const std::string& scopeKey);
-bool Governor_InConversation(ObjectGuid botGuid, ObjectGuid playerGuid,
-                             const std::string& scopeKey);
 
 // --- cooldowns and rate limits -------------------------------------------
 
@@ -97,7 +76,6 @@ struct GovernorStats
     uint32_t blockedCooldown;
     uint32_t blockedRate;
     uint32_t blockedRepetition;
-    uint32_t blockedNoAudience;
 };
 GovernorStats Governor_GetStats();
 

@@ -15,7 +15,6 @@
 #include "ObjectAccessor.h"
 #include "World.h"
 #include "AiFactory.h"
-#include "ChannelMgr.h"
 #include <sstream>
 #include <vector>
 #include <list>
@@ -61,7 +60,7 @@
 
 // Forward declarations for internal helper functions.
 static bool IsBotEligibleForChatChannelLocal(Player* bot, Player* player,
-                                             ChatChannelSourceLocal source, Channel* channel = nullptr, Player* receiver = nullptr);
+                                             ChatChannelSourceLocal source, Player* receiver);
 
 // Position of botName inside msg as a whole word, or npos. Case-insensitive.
 // Hoisted out of ProcessChat because being named is also what makes a message
@@ -103,19 +102,14 @@ static size_t OllamaFindBotNameMention(const std::string& msg, const std::string
 // answer once and then ignore the next several things said to it, which reads
 // as broken rather than as rate limiting.
 //
-// Four things count:
+// Three things count:
 //   * a whisper -- the bot is the only recipient
 //   * being named -- "Uynya, what do you think?"
-//   * an open conversation -- this bot already answered this person here, so
-//     the next thing they say is a turn in that exchange. Without this a bot
-//     answers the opening line and then goes quiet unless it is named again
-//     every single message, which is the same bug one step later.
-//   * party/raid chat from a person, in a small group the bot belongs to --
+//   * party chat from a person, in a small group the bot belongs to --
 //     a five-person party is a conversation, not a crowd. Above
 //     DirectAddressGroupSize members it is a crowd again and pacing returns.
 static bool OllamaIsDirectAddress(Player* bot, Player* speaker, ChatChannelSourceLocal source,
-                                  const std::string& msg, bool senderIsBot,
-                                  const std::string& scopeKey)
+                                  const std::string& msg)
 {
     if (source == SRC_WHISPER_LOCAL)
         return true;
@@ -126,14 +120,7 @@ static bool OllamaIsDirectAddress(Player* bot, Player* speaker, ChatChannelSourc
     if (OllamaFindBotNameMention(msg, bot->GetName()) != std::string::npos)
         return true;
 
-    if (senderIsBot)
-        return false;   // only a person's turn obliges an answer
-
-    // Already talking to this person here.
-    if (speaker && Governor_InConversation(bot->GetGUID(), speaker->GetGUID(), scopeKey))
-        return true;
-
-    if (source != SRC_PARTY_LOCAL && source != SRC_RAID_LOCAL)
+    if (source != SRC_PARTY_LOCAL)
         return false;
 
     if (g_DirectAddressGroupSize == 0)
@@ -310,30 +297,19 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
             LOG_INFO("module.ollamachat", "[Ollama Chat] Command line (indicator): no model reply.");
         return;
     }
-    std::string chanName = (channel != nullptr) ? channel->GetName() : "Unknown";
-    uint32_t channelId = (channel != nullptr) ? channel->GetChannelId() : 0;
     std::string receiverName = (receiver != nullptr) ? receiver->GetName() : "None";
     if (g_DebugEnabled)
     {
         LOG_INFO(
             "server.loading",
-            "[Ollama Chat] Player {} sent msg: '{}' | Source: {} | Channel Name: {} | Channel ID: {} | Receiver: {}",
-            player->GetName(), msg, (int)sourceLocal, chanName, channelId, receiverName);
+            "[Ollama Chat] Player {} sent msg: '{}' | Source: {} | Receiver: {}",
+            player->GetName(), msg, (int)sourceLocal, receiverName);
     }
 
     // Only the command indicator above decides; no word list silences a line.
     std::string trimmedMsg = rtrim(msg);
     
     // Check if this channel type is disabled
-    if (sourceLocal == SRC_GENERAL_LOCAL && g_DisableForCustomChannels)
-    {
-        if (g_DebugEnabled)
-        {
-            LOG_INFO("module.ollamachat", "[Ollama Chat] Custom channels are disabled, skipping");
-        }
-        return;
-    }
-    
     if ((sourceLocal == SRC_SAY_LOCAL || sourceLocal == SRC_YELL_LOCAL) && g_DisableForSayYell)
     {
         if (g_DebugEnabled)
@@ -343,72 +319,37 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         return;
     }
     
-    if ((sourceLocal == SRC_GUILD_LOCAL || sourceLocal == SRC_OFFICER_LOCAL) && g_DisableForGuild)
+    if (sourceLocal == SRC_PARTY_LOCAL && g_DisableForParty)
     {
         if (g_DebugEnabled)
         {
-            LOG_INFO("module.ollamachat", "[Ollama Chat] Guild channels are disabled, skipping");
-        }
-        return;
-    }
-    
-    if ((sourceLocal == SRC_PARTY_LOCAL || sourceLocal == SRC_RAID_LOCAL) && g_DisableForParty)
-    {
-        if (g_DebugEnabled)
-        {
-            LOG_INFO("module.ollamachat", "[Ollama Chat] Party/Raid channels are disabled, skipping");
+            LOG_INFO("module.ollamachat", "[Ollama Chat] Party channels are disabled, skipping");
         }
         return;
     }
              
-    PlayerbotAI* senderAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
-    bool senderIsBot = (senderAI && senderAI->IsBotAI());
     // J5g: a human's line (the gate above lets only those through). A bridge reply to a human is exempt from the
     // combat filter below (DS.14: a fighting bot may just act).
-    bool const bridgeHumanLine = !senderIsBot;
+    bool const bridgeHumanLine = true;
 
     // --- conversation governor -------------------------------------------
     // One key per conversation space so cooldowns, rate limits and repetition
     // history are tracked per channel rather than globally.
     //
-    // Party and raid chat keys on the group, not the zone. Keying it on the
+    // Party chat keys on the group, not the zone. Keying it on the
     // zone made two unrelated parties standing in Elwynn share one cooldown,
     // one rate limit and one repetition history -- and made a party reset all
     // three every time it walked over a zone border.
     uint32_t scopeGroupOrZone = player->GetZoneId();
-    if (sourceLocal == SRC_PARTY_LOCAL || sourceLocal == SRC_RAID_LOCAL)
+    if (sourceLocal == SRC_PARTY_LOCAL)
     {
         if (Group* senderGroup = player->GetGroup())
             scopeGroupOrZone = senderGroup->GetGUID().GetCounter();
     }
 
     const std::string scopeKey = Governor_MakeScopeKey(
-        ChatChannelSourceLocalStr[sourceLocal],
-        channel ? channel->GetChannelId() : 0,
-        channel ? channel->GetName() : std::string(),
-        (sourceLocal == SRC_GUILD_LOCAL || sourceLocal == SRC_OFFICER_LOCAL)
-            ? player->GetGuildId() : 0,
-        scopeGroupOrZone);
+        ChatChannelSourceLocalStr[sourceLocal], 0, std::string(), 0, scopeGroupOrZone);
 
-    if (!senderIsBot)
-    {
-        // A real player spoke here. This timestamp is what lets bots keep
-        // talking to each other for a while afterwards.
-        Governor_NoteHumanMessage(scopeKey);
-    }
-    else
-    {
-        // Bot-to-bot: bots do not hold conversations with nobody listening.
-        if (!Governor_HasRecentHuman(scopeKey))
-        {
-            if (g_DebugEnabled)
-                LOG_INFO("module.ollamachat",
-                         "[Ollama Chat] No real player has spoken in {} recently; "
-                         "bots will not talk among themselves here.", scopeKey);
-            return;
-        }
-    }
-    
     // One pass over the online players, reused by every eligibility test
     // below. These questions used to be answered by a fresh full walk per
     // candidate bot, inside a loop that was itself over every online player.
@@ -436,12 +377,6 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
                     player->GetName(), receiver->GetName());
         }
         
-        // Skip bot-to-bot whispers to prevent Ollama responses
-        if (senderIsBot)
-        {
-            return;
-        }
-        
         // For whispers, only the receiver bot can respond (if it's a bot)
         PlayerbotAI* receiverAI = PlayerbotsMgr::instance().GetPlayerbotAI(receiver);
         if (receiverAI && receiverAI->IsBotAI())
@@ -457,136 +392,9 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
             LOG_INFO("module.ollamachat", "[Ollama Chat] Whisper target {} is not a bot or has no AI", receiver->GetName());
         }
     }
-    else if (channel != nullptr)
-    {
-        // For channel chat, find all bots that are in the same channel instance
-        if(g_DebugEnabled)
-        {
-            LOG_INFO("module.ollamachat", "[Ollama Chat] Processing channel message in '{}' (ID: {})", 
-                    channel->GetName(), channel->GetChannelId());
-        }
-        
-        // Verify the original channel is valid before proceeding
-        if (!channel)
-        {
-            if(g_DebugEnabled)
-            {
-                LOG_ERROR("module.ollamachat", "[Ollama Chat] Channel is null, cannot process channel message");
-            }
-            return;
-        }
-        
-        auto const& allPlayers = ObjectAccessor::GetPlayers();
-
-        // Hoisted out of the per-candidate loop below. This used to be a full
-        // GetPlayers() walk nested inside a GetPlayers() walk -- quadratic in
-        // online characters, on every single channel message.
-        bool hasRealPlayerInChannel = false;
-        for (auto const& playerItr : allPlayers)
-        {
-            Player* candidateReal = playerItr.second;
-            if (!candidateReal || !OllamaIsOnChannel(channel, candidateReal->GetGUID()))
-                continue;
-
-            if (OllamaIsRealPlayer(candidateReal))
-            {
-                hasRealPlayerInChannel = true;
-                break;
-            }
-        }
-
-        if (!hasRealPlayerInChannel)
-        {
-            if (g_DebugEnabled)
-                LOG_INFO("module.ollamachat",
-                         "[Ollama Chat] No real players in channel '{}'; skipping.",
-                         channel->GetName());
-            return;
-        }
-
-        for (auto const& itr : allPlayers)
-        {
-            Player* candidate = itr.second;
-            if (!candidate || candidate == player)
-                continue;
-                
-            // Skip non-bots early
-            PlayerbotAI* candidateAI = PlayerbotsMgr::instance().GetPlayerbotAI(candidate);
-            if (!candidateAI || !candidateAI->IsBotAI())
-                continue;
-            
-            // Classify by channel id, not by localized name substrings. The
-            // old test looked for "General -" / "Trade -" / "LocalDefense -"
-            // in the channel name, which only works on an English realm, and
-            // GuildRecruitment was not handled at all -- which is why replies
-            // went missing in the city channels.
-            const uint32 chanId = channel->GetChannelId();
-
-            // Zone-scoped: one instance per zone/city.
-            const bool isZoneChannel = (chanId == uint32(ChatChannelId::GENERAL) ||
-                                        chanId == uint32(ChatChannelId::TRADE) ||
-                                        chanId == uint32(ChatChannelId::LOCAL_DEFENSE) ||
-                                        chanId == uint32(ChatChannelId::GUILD_RECRUITMENT));
-
-            // Realm-wide.
-            const bool isGlobalChannel = (chanId == uint32(ChatChannelId::WORLD_DEFENSE) ||
-                                          chanId == uint32(ChatChannelId::LOOKING_FOR_GROUP));
-
-            if (isZoneChannel && candidate->GetZoneId() != player->GetZoneId())
-                continue;   // wrong zone for a zone-scoped channel
-
-            // A custom (unnumbered) channel has id 0 and no zone semantics;
-            // membership alone decides, which is checked below.
-            
-            // CHANNEL MEMBERSHIP CHECK: Bot must actually be in the channel
-            if (!OllamaIsOnChannel(channel, candidate->GetGUID()))
-            {
-                if(g_DebugEnabled)
-                {
-                    //LOG_INFO("module.ollamachat", "[Ollama Chat] Bot {} not in channel '{}', skipping", candidate->GetName(), channel->GetName());
-                }
-                continue;
-            }
-            
-            // FACTION CHECK: For non-global channels, ensure same faction
-            if (candidate->GetTeamId() != player->GetTeamId())
-            {
-                if (!isGlobalChannel)
-                {
-                    if(g_DebugEnabled)
-                    {
-                        //LOG_ERROR("module.ollamachat", "[Ollama Chat] Bot {} FAILED faction check - Bot: {}, Player: {}, Channel: '{}'", candidate->GetName(), (int)candidate->GetTeamId(), (int)player->GetTeamId(), channel->GetName());
-                    }
-                    continue; // SKIP this bot - wrong faction
-                }
-            }
-            
-            if (!hasRealPlayerInChannel)
-            {
-                if(g_DebugEnabled)
-                {
-                    //LOG_INFO("module.ollamachat", "[Ollama Chat] Bot {} skipped - no real players in channel '{}'", candidate->GetName(), channel->GetName());
-                }
-                continue;
-            }
-            
-            // ONLY add bots that passed ALL verifications
-            eligibleBots.push_back(candidate);
-            if(g_DebugEnabled)
-            {
-                // LOG_INFO("module.ollamachat", "[Ollama Chat] VERIFIED eligible bot {} in channel '{}' - Distance: {:.2f}, Zone match: {}", candidate->GetName(), channel->GetName(), candidate->GetDistance(player), (candidate->GetZoneId() == player->GetZoneId()));
-            }
-        }
-        
-        if(g_DebugEnabled)
-        {
-            LOG_INFO("module.ollamachat", "[Ollama Chat] Found {} bots in channel instance '{}'", 
-                    eligibleBots.size(), channel->GetName());
-        }
-    }
     else
     {
-        // For other chat types (say, yell, guild, party, etc.), use all players and filter by eligibility
+        // For other chat types (say, yell, party), use all players and filter by eligibility
         auto const& allPlayers = ObjectAccessor::GetPlayers();
         for (auto const& itr : allPlayers)
         {
@@ -596,16 +404,8 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
                 PlayerbotAI* candidateAI = PlayerbotsMgr::instance().GetPlayerbotAI(candidate);
                 if (candidateAI && candidateAI->IsBotAI())
                 {
-                    // For Guild/Party, verify there's a real player in that guild/party
-                    if (sourceLocal == SRC_GUILD_LOCAL || sourceLocal == SRC_OFFICER_LOCAL)
-                    {
-                        if (candidate->GetGuildId() != 0 &&
-                            !world.GuildHasRealPlayer(candidate->GetGuildId()))
-                        {
-                            continue;   // no real players in that guild
-                        }
-                    }
-                    else if (sourceLocal == SRC_PARTY_LOCAL || sourceLocal == SRC_RAID_LOCAL)
+                    // For party, verify there's a real player in that group
+                    if (sourceLocal == SRC_PARTY_LOCAL)
                     {
                         Group* group = candidate->GetGroup();
                         if (group)
@@ -649,31 +449,15 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
             continue;
         }
         
-        // For channel messages, bots in eligibleBots have already passed STRICT channel checks
-        // Only run additional eligibility checks for non-channel sources
-        // EXCEPTION: If channel is nullptr but sourceLocal is a channel type (like GENERAL), 
-        // treat it as a channel message (happens with bot-initiated messages)
-        bool isChannelSource = (sourceLocal == SRC_GENERAL_LOCAL);
-        
-        if (channel != nullptr || isChannelSource)
-        {
-            // Channel bots have already been verified to be in EXACT same channel instance
-            // OR this is a channel-type source (General) even without channel object
+        if (IsBotEligibleForChatChannelLocal(bot, player, sourceLocal, receiver))
             candidateBots.push_back(bot);
-        }
         else
-        {
-            // For non-channel sources (Say/Yell/Guild/Party/Whisper), run the full eligibility check
-            if (IsBotEligibleForChatChannelLocal(bot, player, sourceLocal, channel, receiver))
-                candidateBots.push_back(bot);
-            else
-                notEligibleCount++;
-        }
+            notEligibleCount++;
     }
     
     if (g_DebugEnabled && notEligibleCount > 0)
     {
-        LOG_INFO("module.ollamachat", "[Ollama Chat] {} bots not eligible for {} (distance/guild/party checks failed)", 
+        LOG_INFO("module.ollamachat", "[Ollama Chat] {} bots not eligible for {} (distance/party checks failed)", 
                 notEligibleCount, ChatChannelSourceLocalStr[sourceLocal]);
     }
     
@@ -682,46 +466,31 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     if (sourceLocal == SRC_SAY_LOCAL || sourceLocal == SRC_YELL_LOCAL)
     {
         // Say/Yell channel type
-        chance = senderIsBot ? g_BotReplyChance_Say : g_PlayerReplyChance_Say;
+        chance = g_PlayerReplyChance_Say;
     }
-    else if (sourceLocal == SRC_PARTY_LOCAL || sourceLocal == SRC_RAID_LOCAL)
+    else if (sourceLocal == SRC_PARTY_LOCAL)
     {
-        // Party/Raid channel type
-        chance = senderIsBot ? g_BotReplyChance_Party : g_PlayerReplyChance_Party;
+        // Party channel type
+        chance = g_PlayerReplyChance_Party;
     }
-    else if (sourceLocal == SRC_GUILD_LOCAL || sourceLocal == SRC_OFFICER_LOCAL)
-    {
-        // Guild/Officer channel type
-        chance = senderIsBot ? g_BotReplyChance_Guild : g_PlayerReplyChance_Guild;
-    }
-    else if (sourceLocal == SRC_GENERAL_LOCAL)
-    {
-        // General/Trade/Custom channel type
-        chance = senderIsBot ? g_BotReplyChance_Channel : g_PlayerReplyChance_Channel;
-    }
-    else if (sourceLocal == SRC_WHISPER_LOCAL)
+    else
     {
         // A whisper is direct address -- as explicit as being named, and the
         // bot is the only recipient. It is not subject to the ambient reply
         // chance; EnableWhisperReplies is the whole gate.
         //
-        // This used to fall through to the Say chance below, so lowering
+        // This used to fall through to the Say chance above, so lowering
         // PlayerReplyChance.Say randomly swallowed whispers, and setting it to
         // 0 meant a whispered bot never answered at all even with
         // EnableWhisperReplies = 1.
         chance = 100;
     }
-    else
-    {
-        // Default fallback - use Say chances
-        chance = senderIsBot ? g_BotReplyChance_Say : g_PlayerReplyChance_Say;
-    }
     
     if(g_DebugEnabled)
     {
         LOG_INFO("module.ollamachat",
-                 "[Ollama Chat] Sender: {} ({}), Channel: {}, Reply Chance: {}%, Candidate Bots: {}", player->GetName(),
-                 senderIsBot ? "BOT" : "PLAYER", ChatChannelSourceLocalStr[sourceLocal], chance, candidateBots.size());
+                 "[Ollama Chat] Sender: {}, Channel: {}, Reply Chance: {}%, Candidate Bots: {}", player->GetName(),
+                 ChatChannelSourceLocalStr[sourceLocal], chance, candidateBots.size());
     }
 
     // Not just an optimisation: this return also used to swallow the name-
@@ -829,12 +598,10 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
                     continue;
                 }
 
-                // A bot already mid-conversation with this person answers at
-                // DirectAddressReplyChance rather than the ambient rate for the
-                // channel. Someone who has been talking to you does not go 50/50
-                // on whether to acknowledge your next sentence.
+                // A bot the line is aimed at answers at DirectAddressReplyChance
+                // rather than the ambient rate for the channel.
                 const bool botIsAddressed =
-                    OllamaIsDirectAddress(bot, player, sourceLocal, trimmedMsg, senderIsBot, scopeKey);
+                    OllamaIsDirectAddress(bot, player, sourceLocal, trimmedMsg);
                 const uint32_t botChance = botIsAddressed
                                                ? std::max(chance, g_DirectAddressReplyChance)
                                                : chance;
@@ -861,9 +628,9 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     {
         if(g_DebugEnabled)
         {
-            LOG_INFO("module.ollamachat", "[Ollama Chat] *** NO BOTS RESPONDING *** to {} from {} in {} channel. "
+            LOG_INFO("module.ollamachat", "[Ollama Chat] *** NO BOTS RESPONDING *** to {} in {} channel. "
                     "Eligible: {}, Candidates: {}, Final: 0, Chance: {}%",
-                    senderIsBot ? "BOT" : "PLAYER", player->GetName(), ChatChannelSourceLocalStr[sourceLocal],
+                    player->GetName(), ChatChannelSourceLocalStr[sourceLocal],
                     eligibleBots.size(), candidateBots.size(), chance);
             LOG_INFO("module.ollamachat", "[Ollama Chat] No eligible bots found to respond to message '{}'. "
                     "Source: {}, Eligible bots: {}, Candidate bots: {}, Combat disabled: {}",
@@ -894,8 +661,8 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
             if (!botNames.empty()) botNames += ", ";
             botNames += bot->GetName();
         }
-        LOG_INFO("module.ollamachat", "[Ollama Chat] *** {} BOTS RESPONDING *** to {} from {} in {}: [{}]",
-                finalCandidates.size(), senderIsBot ? "BOT" : "PLAYER", player->GetName(),
+        LOG_INFO("module.ollamachat", "[Ollama Chat] *** {} BOTS RESPONDING *** to {} in {}: [{}]",
+                finalCandidates.size(), player->GetName(),
                 ChatChannelSourceLocalStr[sourceLocal], botNames);
     }
     
@@ -912,7 +679,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         // A line aimed at this bot is owed an answer, so it skips the pacing
         // cooldowns. The global messages-per-minute ceiling still applies.
         const bool directAddress =
-            OllamaIsDirectAddress(bot, player, sourceLocal, trimmedMsg, senderIsBot, scopeKey);
+            OllamaIsDirectAddress(bot, player, sourceLocal, trimmedMsg);
 
         if (!Governor_CanSend(bot->GetGUID(), scopeKey, directAddress))
         {
@@ -926,7 +693,8 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     }
 }
 
-static bool IsBotEligibleForChatChannelLocal(Player* bot, Player* player, ChatChannelSourceLocal source, Channel* channel, Player* receiver)
+static bool IsBotEligibleForChatChannelLocal(Player* bot, Player* player, ChatChannelSourceLocal source,
+                                             Player* receiver)
 {
     if (!bot || !player || bot == player)
     {
@@ -945,70 +713,14 @@ static bool IsBotEligibleForChatChannelLocal(Player* bot, Player* player, ChatCh
     // For whispers, only the specific receiver should respond
     if (source == SRC_WHISPER_LOCAL)
     {
-        // Don't allow bot-to-bot whisper responses
-        PlayerbotAI* senderAI = PlayerbotsMgr::instance().GetPlayerbotAI(player);
-        if (senderAI && senderAI->IsBotAI())
-        {
-            return false;
-        }
-        
         return (receiver && bot == receiver);
     }
     
-    // Check team compatibility for non-proximity chats (except channels which can be cross-faction)
+    // Check team compatibility for non-proximity chats
     // Say and Yell are proximity-based and don't require same faction
     bool isProximityChatSource = (source == SRC_SAY_LOCAL || source == SRC_YELL_LOCAL);
-    if (!channel && !isProximityChatSource && bot->GetTeamId() != player->GetTeamId())
+    if (!isProximityChatSource && bot->GetTeamId() != player->GetTeamId())
         return false;
-    
-    // For channels, check if bot is in the specific channel instance
-    if (channel)
-    {
-        // Verify the channel is valid before proceeding
-        if (!channel)
-        {
-            if(g_DebugEnabled)
-            {
-                LOG_ERROR("module.ollamachat", "[Ollama Chat] IsBotEligibleForChatChannelLocal: Channel is null");
-            }
-            return false;
-        }
-            
-        // ONLY use exact channel instance check - NO Player::IsInChannel() anymore
-        ChannelMgr* candidateCMgr = ChannelMgr::forTeam(bot->GetTeamId());
-        if (!candidateCMgr)
-            return false;
-            
-        Channel* candidateChannel = candidateCMgr->GetChannel(channel->GetName(), bot);
-        // Verify both channels are valid and are the exact same instance
-        if (!candidateChannel || candidateChannel != channel)
-        {
-            if(g_DebugEnabled)
-            {
-                LOG_INFO("module.ollamachat", "[Ollama Chat] IsBotEligibleForChatChannelLocal: Bot {} not in same channel instance '{}' - Bot team: {}, Channel ptr: {} vs {}", 
-                        bot->GetName(), channel->GetName(), (int)bot->GetTeamId(),
-                        (void*)candidateChannel, (void*)channel);
-            }
-            return false;
-        }
-        
-        // Additional team check for cross-faction channels - only allow same faction unless it's a global channel
-        if (bot->GetTeamId() != player->GetTeamId())
-        {
-            // Allow cross-faction only for specific global channels
-            const uint32 chanId = channel->GetChannelId();
-            const bool isGlobalChannel = (chanId == uint32(ChatChannelId::WORLD_DEFENSE) ||
-                                          chanId == uint32(ChatChannelId::LOOKING_FOR_GROUP));
-            if (!isGlobalChannel)
-            {
-                if(g_DebugEnabled)
-                {
-                    LOG_INFO("module.ollamachat", "[Ollama Chat] IsBotEligibleForChatChannelLocal: Bot {} different faction from player - Bot: {}, Player: {}, Channel: '{}'", bot->GetName(), (int)bot->GetTeamId(), (int)player->GetTeamId(), channel->GetName());
-                }
-                return false;
-            }
-        }
-    }
     
     bool isInParty = (player->GetGroup() && bot->GetGroup() && (player->GetGroup() == bot->GetGroup()));
     float threshold = 0.0f;
@@ -1031,22 +743,12 @@ static bool IsBotEligibleForChatChannelLocal(Player* bot, Player* player, ChatCh
             threshold = g_YellDistance;
             return (threshold > 0.0f && player->GetDistance(bot) <= threshold);
             
-        case SRC_GUILD_LOCAL:
-        case SRC_OFFICER_LOCAL:
-            return (player->GetGuild() && bot->GetGuildId() == player->GetGuildId());
-            
         case SRC_PARTY_LOCAL:
-        case SRC_RAID_LOCAL:
             return isInParty;
             
         case SRC_WHISPER_LOCAL:
             // For whispers, the bot should only respond if it's the specific receiver
             return (receiver && bot == receiver);
-            
-        case SRC_GENERAL_LOCAL:
-            // For channels like General, Trade, etc., no distance check - only channel membership matters
-            // Channel membership was already checked above
-            return true;
             
         default:
             return false;
