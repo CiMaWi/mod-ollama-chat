@@ -137,7 +137,7 @@ struct Channel
 struct ChannelMgr
 {
     static ChannelMgr* forTeam(uint32_t) { return nullptr; }
-    Channel* GetChannel(std::string const&, Player*) { return nullptr; }
+    Channel* GetChannel(std::string const&, Player*, bool = true) { return nullptr; }
 };
 namespace
 {

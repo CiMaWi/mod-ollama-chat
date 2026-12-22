@@ -5,7 +5,7 @@
 #include <vector>
 
 #include "CellImpl.h"
-#include "ChatCommandLine.h"
+#include "Channel.h"
 #include "GridNotifiers.h"
 #include "GridNotifiersImpl.h"
 #include "Group.h"
@@ -163,15 +163,13 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     if (lang == LANG_ADDON) return;
     // Only a human's line opens a bridge request. A bot's own replies (BridgeHuman false) and bot chains never do,
     // so generated speech cannot feed back into the bridge or start a bot-to-bot loop.
-    if (!g_Enable || !BridgeHuman(player) || channel ||
-        (sourceLocal != SRC_WHISPER_LOCAL && sourceLocal != SRC_PARTY_LOCAL && sourceLocal != SRC_SAY_LOCAL &&
-         sourceLocal != SRC_YELL_LOCAL))
+    OllamaBridge::ChannelPlace place;
+    if (channel)
+        place = {channel->GetChannelId(), channel->GetName()};
+    if (!g_Enable || !BridgeHuman(player) || !BridgeTakes(sourceLocal, place.id))
         return;
-    // A whisper or party line with the command indicator is for playerbots' own chat hooks (the same rule,
-    // ChatCommandLine.h): no request and no budget. Say and yell have no playerbots hook, so such a line stays chat.
-    std::string commandLine;
-    if ((sourceLocal == SRC_WHISPER_LOCAL || sourceLocal == SRC_PARTY_LOCAL) &&
-        PlayerbotBridge::ExtractChatCommand(msg, commandLine))
+    // A command line takes no request and no budget.
+    if (BridgeCommandLine(sourceLocal, msg))
     {
         if (g_DebugEnabled)
             LOG_INFO("module.ollamachat", "[Ollama Chat] Command line (indicator): no model reply.");
@@ -207,6 +205,13 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         return;
     }
 
+    if (sourceLocal == SRC_GUILD_LOCAL && g_DisableForGuild)
+    {
+        if (g_DebugEnabled)
+            LOG_INFO("module.ollamachat", "[Ollama Chat] Guild channels are disabled, skipping");
+        return;
+    }
+
     if (sourceLocal == SRC_WHISPER_LOCAL && !g_EnableWhisperReplies)
     {
         if (g_DebugEnabled)
@@ -214,7 +219,8 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         return;
     }
 
-    // Who could hear it: a whisper's receiver, the party's bots, the bots around a say or yell.
+    // Who could hear it: a whisper's receiver, the party's bots, else the bots around. BridgeHeard keeps those of the
+    // guild or channel for a line said there.
     std::vector<Player*> bots;
     auto const hears = [&bots, player](Player* bot)
     {
@@ -236,7 +242,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     }
     else
     {
-        float const distance = sourceLocal == SRC_YELL_LOCAL ? g_YellDistance : g_SayDistance;
+        float const distance = sourceLocal == SRC_SAY_LOCAL ? g_SayDistance : g_YellDistance;
         std::list<Player*> around;
         Acore::AnyPlayerInObjectRangeCheck check(player, distance, false);
         Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(player, around, check);
@@ -247,7 +253,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
                 hears(bot);
     }
 
-    BridgeHeard(player, sourceLocal, lang, msg, bots);
+    BridgeHeard(player, sourceLocal, lang, msg, bots, place);
 }
 
 // --------------------------------------------------------------------------

@@ -244,12 +244,14 @@ bool BridgeWatchFacts(uint64_t botGuid, uint64_t partnerGuid, OllamaBridge::Watc
     return true;
 }
 
-// J6e-c: the governor scope of a wake's conversation, keyed as the chat hook keys a whisper, say, yell or party line
-// from the partner (no channel, no guild): the partner's group for party, else the partner's zone.
-std::string BridgeWakeScopeKey(Player* partner, ChatChannelSourceLocal source)
+// The governor scope of a conversation with this partner, for a line and a wake (J6e-c) alike: the channel, the
+// partner's guild for guild chat or group for party, else the partner's zone.
+std::string BridgeWakeScopeKey(Player* partner, ChatChannelSourceLocal source,
+                               OllamaBridge::ChannelPlace const& place = {})
 {
     Group* group = source == SRC_PARTY_LOCAL ? partner->GetGroup() : nullptr;
-    return Governor_MakeScopeKey(ChatChannelSourceLocalStr[source], 0, std::string(), 0,
+    return Governor_MakeScopeKey(ChatChannelSourceLocalStr[source], place.id, place.name,
+                                 source == SRC_GUILD_LOCAL ? partner->GetGuildId() : 0,
                                  group ? group->GetGUID().GetCounter() : partner->GetZoneId());
 }
 
@@ -308,6 +310,20 @@ bool BridgeVisibleUnit(Player* bot, Unit* unit, float distance)
 {
     return bot && bot->IsInWorld() && unit && unit->IsInWorld() && distance > 0.0f && bot->IsInMap(unit) &&
            bot->InSamePhase(unit) && bot->IsWithinDistInMap(unit, distance) && bot->CanSeeOrDetect(unit, false, true);
+}
+
+// LC27: both in the same guild, both on the channel; true for a line that is said in neither.
+bool SharesPlace(Player* bot, Player* speaker, OllamaBridge::DispatchSource source,
+                 OllamaBridge::ChannelPlace const& place)
+{
+    if (source == OllamaBridge::DispatchSource::Guild)
+        return bot->GetGuildId() && bot->GetGuildId() == speaker->GetGuildId();
+
+    if (source != OllamaBridge::DispatchSource::Channel)
+        return true;
+
+    Channel* channel = OllamaResolveChannel(bot, place.name);
+    return OllamaIsOnChannel(channel, bot->GetGUID()) && OllamaIsOnChannel(channel, speaker->GetGUID());
 }
 
 class BridgeQuerySource final : public OllamaBridge::QueryWorldSource
@@ -373,7 +389,7 @@ public:
 // an announcement's conversation, whose party line is heard wherever the group member is.
 bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::DispatchSource source,
                    OllamaBridge::BindingCapture& view, char const** why = nullptr, uint64_t hearerGuid = 0,
-                   bool partyAnyRange = false)
+                   bool partyAnyRange = false, OllamaBridge::ChannelPlace const& place = {})
 {
     using namespace OllamaBridge;
     auto const drop = [why](char const* reason)
@@ -391,6 +407,7 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
         return drop("disabled_or_offline");
     if ((source == DispatchSource::Whisper && !g_EnableWhisperReplies) ||
         (source == DispatchSource::Party && g_DisableForParty) ||
+        (source == DispatchSource::Guild && g_DisableForGuild) ||
         ((source == DispatchSource::Say || source == DispatchSource::Yell) && g_DisableForSayYell))
         return drop("channel_off");
 
@@ -400,16 +417,19 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
     float const distance = source == DispatchSource::Yell ? g_YellDistance : g_SayDistance;
     // DS.14: the speaker is the bot's conversation partner, whether or not they lead it. The bot acts as itself and
     // each action checks plausibility and safety, never who leads the bot; the bot's real group (0: none) goes with the
-    // scope in every case. A whisper is not a local line, so it ignores the say radius (any map, J5e); an addressed
-    // say or yell needs the speaker within hearing; party keeps the conservative local radius (no remote-party
-    // situation knowledge), except for an announcement (GR23a), which only tells. Observations still come from the
-    // bot's own surroundings.
-    bool const anyRange = source == DispatchSource::Whisper || (partyAnyRange && source == DispatchSource::Party);
+    // scope in every case. A whisper, a guild or a channel line is no local line, so it ignores the say radius (any
+    // map, J5e); a say or yell needs the speaker within hearing; party keeps the conservative local radius (no
+    // remote-party situation knowledge), except for an announcement (GR23a), which only tells. Observations still come
+    // from the bot's own surroundings.
+    bool const anyRange = source == DispatchSource::Whisper || source == DispatchSource::Guild ||
+                          source == DispatchSource::Channel || (partyAnyRange && source == DispatchSource::Party);
     if (!anyRange && !BridgeVisible(bot, speaker, distance))
         return drop("out_of_range");
     if (source == DispatchSource::Party && (!group || speaker->GetGroup() != group ||
                                             !group->IsMember(bot->GetGUID()) || !group->IsMember(speaker->GetGUID())))
         return drop("not_in_group");
+    if (!SharesPlace(bot, speaker, source, place))
+        return drop("not_in_place");
     // Descriptive only, never a gate: the speaker is the bot's master, or the leader of a masterless grouped bot.
     Player* master = ai->GetMaster();
     bool const speakerControlsBot =
@@ -428,7 +448,10 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
     guard.scope.channel = source == DispatchSource::Party ? "party" : "direct";
     guard.groupGuid = group ? group->GetGUID().GetRawValue() : 0;
     guard.scope.contextId = std::to_string(static_cast<unsigned>(source)) + "-" + std::to_string(speakerGuid);
+    if (place.id)
+        guard.scope.contextId += "-" + std::to_string(place.id);
     guard.source = source;
+    guard.place = place;
     guard.speakerGuid = speakerGuid;
     guard.hearerGuid = hearerGuid;
     guard.mapId = bot->GetMapId();
@@ -455,8 +478,8 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
     for (auto guid : guard.audience)
     {
         Player* participant = ObjectAccessor::FindConnectedPlayer(ObjectGuid(guid));
-        // A whisper's audience is the bot and the speaker, wherever the speaker is (as an announcement's party);
-        // others must see each other.
+        // The audience of a whisper, a guild or a channel line is the bot and the speaker, wherever the speaker is (as
+        // an announcement's party); others must see each other.
         bool const present =
             anyRange ? participant && participant->IsInWorld() : BridgeVisible(bot, participant, distance);
         if (!present || participant->GetName().size() > 128 ||
@@ -509,7 +532,7 @@ std::vector<BridgeBinding>::iterator BridgeObserveFresh(OllamaBridge::WorldTicke
     OllamaBridge::BindingCapture current;
     if (OllamaBridge::Expired(it->idleUntil, now) ||
         !BridgeCapture(captured.scope.botGuid, captured.speakerGuid, captured.source, current, nullptr,
-                       captured.hearerGuid, it->view.partyAnyRange) ||
+                       captured.hearerGuid, it->view.partyAnyRange, captured.place) ||
         !BridgeSame(*it, current))
     {
         BridgeErase(it);
@@ -544,6 +567,10 @@ OllamaBridge::DispatchSource OriginOf(ChatChannelSourceLocal source)
             return DispatchSource::Say;
         case SRC_YELL_LOCAL:
             return DispatchSource::Yell;
+        case SRC_GUILD_LOCAL:
+            return DispatchSource::Guild;
+        case SRC_GENERAL_LOCAL:
+            return DispatchSource::Channel;
         default:
             return DispatchSource::Unsupported;
     }
@@ -560,7 +587,9 @@ void LogDrop(Player* bot, OllamaBridge::DispatchSource origin, char const* why)
     std::string_view const channel = origin == DispatchSource::Whisper ? "whisper"
                                      : origin == DispatchSource::Party ? "party"
                                      : origin == DispatchSource::Say   ? "say"
-                                                                       : "yell";
+                                     : origin == DispatchSource::Yell  ? "yell"
+                                     : origin == DispatchSource::Guild ? "guild"
+                                                                       : "channel";
     // The channel is part of the key, so it is used even where logging compiles to nothing.
     std::string key = std::to_string(bot->GetGUID().GetRawValue());
     key.append(":").append(channel).append(":").append(reason);
@@ -585,6 +614,36 @@ bool Understands(Player* bot, uint32_t language)
     return !desc || !desc->skill_id || bot->HasSkill(desc->skill_id);
 }
 
+// LC27: whether a bot the line may have reached gets it: in the guild or channel it was said in, and understanding it.
+// Guild chat has no language (Guild::BroadcastToGuild), a whisper's and a party's receivers are taken as they are.
+bool Hears(Player* bot, Player* speaker, OllamaBridge::DispatchSource source, uint32_t language,
+           OllamaBridge::ChannelPlace const& place)
+{
+    using OllamaBridge::DispatchSource;
+    bool const spoken = OllamaBridge::IsOpenPlace(source) && source != DispatchSource::Guild;
+    return SharesPlace(bot, speaker, source, place) && (!spoken || Understands(bot, language));
+}
+
+// LC.41, model-read: where a guild or channel line was said; the bridge words every line but a party's as said to the
+// bot.
+std::string PlaceLine(OllamaBridge::DispatchSource source, OllamaBridge::ChannelPlace const& place)
+{
+    if (source == OllamaBridge::DispatchSource::Guild)
+        return "It was said in guild chat.";
+
+    switch (place.id)
+    {
+        case GENERAL_CHANNEL:
+            return "It was said in the General channel.";
+        case TRADE_CHANNEL:
+            return "It was said in the Trade channel.";
+        case LOCAL_DEFENSE_CHANNEL:
+            return "It was said in the LocalDefense channel.";
+        default:
+            return {};
+    }
+}
+
 // LC27: what tells how close a bot is to the speaker (OllamaRouter::Rank), without a capture.
 OllamaRouter::Listener ReadCandidate(Player* bot, Player* speaker)
 {
@@ -603,14 +662,15 @@ OllamaRouter::Listener ReadCandidate(Player* bot, Player* speaker)
 
 // LC25b: fills in the candidate as the router sees it; false when it could not answer the speaker here
 // (BridgeCapture).
-bool ReadListener(Player* bot, Player* speaker, ChatChannelSourceLocal source, OllamaRouter::Listener& listener)
+bool ReadListener(Player* bot, Player* speaker, ChatChannelSourceLocal source, OllamaBridge::ChannelPlace const& place,
+                  OllamaRouter::Listener& listener)
 {
     using namespace OllamaBridge;
     uint64_t const speakerGuid = speaker->GetGUID().GetRawValue();
     DispatchSource const origin = OriginOf(source);
     BindingCapture view;
     char const* why = nullptr;
-    if (!BridgeCapture(listener.guid, speakerGuid, origin, view, &why))
+    if (!BridgeCapture(listener.guid, speakerGuid, origin, view, &why, 0, false, place))
     {
         LogDrop(bot, origin, why);
         return false;
@@ -634,12 +694,14 @@ bool ReadListener(Player* bot, Player* speaker, ChatChannelSourceLocal source, O
 }
 
 // A human's line (text), a wake (text and wake), a starter's cause turn (cause, GR21) or another bot's line (text and
-// hearer, LC29c) on the conversation's binding; the last two are not addressed and speech only. A human's say or yell
-// that is not addressed needs the router's reason. opened: the turn's scope when it was submitted.
+// hearer, LC29c) on the conversation's binding; the last two are not addressed and speech only. A human's line
+// outside whisper and party that is not addressed needs the router's reason. opened: the turn's scope when it was
+// submitted.
 bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text,
                 std::string const& cause, bool addressed, std::string const& scopeKey, OllamaBridge::Watch const* wake,
                 OllamaBridge::WorldScope* opened, Refused* refused = nullptr, bool announcement = false,
-                Player* hearer = nullptr, std::string const& routeReason = {})
+                Player* hearer = nullptr, std::string const& routeReason = {},
+                OllamaBridge::ChannelPlace const& place = {})
 {
     using namespace OllamaBridge;
     uint64_t const hearerGuid = hearer ? hearer->GetGUID().GetRawValue() : 0;
@@ -649,13 +711,12 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     std::string const& line = cause.empty() ? text : cause;
     if (line.empty() || line.size() > MaxTextBytes || (!cause.empty() && (!text.empty() || wake)) ||
         (hearer && (addressed || wake || !cause.empty())) ||
-        ((origin == DispatchSource::Say || origin == DispatchSource::Yell) && !addressed && !wake && cause.empty() &&
-         !hearer && routeReason.empty()))
+        (IsOpenPlace(origin) && !addressed && !wake && cause.empty() && !hearer && routeReason.empty()))
         return false;
     BindingCapture view;
     char const* why = nullptr;
     if (!BridgeCapture(bot->GetGUID().GetRawValue(), speaker->GetGUID().GetRawValue(), origin, view, &why, hearerGuid,
-                       announcement))
+                       announcement, place))
     {
         if (refused && !cause.empty() && why && std::string_view(why) == "out_of_range")
             *refused = Refused::Range;
@@ -715,6 +776,8 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     // GR21: nobody spoke; the listener is who hears the bot.
     if (!cause.empty() && input.observations.size() > 1)
         input.observations[1] = "The player who hears you is " + speaker->GetName() + ".";
+    if (std::string where = PlaceLine(origin, place); cause.empty() && !wake && !where.empty())
+        input.observations.push_back(std::move(where));
     input.directAddress = addressed;
     input.routeReason = routeReason;
     // J6e-c: a chain starts at the player's line; a wake carries its watch's origin, depth and condition.
@@ -803,12 +866,13 @@ bool StarterStillTrue(StarterRules::Entry const& entry)
 }  // namespace
 
 bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text, bool addressed,
-                  std::string const& scopeKey, OllamaBridge::Watch const* wake, std::string const& routeReason)
+                  std::string const& scopeKey, OllamaBridge::Watch const* wake, std::string const& routeReason,
+                  OllamaBridge::ChannelPlace const& place)
 {
     OllamaBridge::WorldScope scope;
     Refused refused = Refused::No;
     if (!BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, &scope, &refused, false,
-                    nullptr, routeReason))
+                    nullptr, routeReason, place))
     {
         if (refused == Refused::Ceiling)
             Governor_NoteRateBlocked();
@@ -824,15 +888,31 @@ bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, s
 }
 
 void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t language, std::string const& text,
-                 std::vector<Player*> const& bots)
+                 std::vector<Player*> const& bots, OllamaBridge::ChannelPlace const& place)
 {
+    using OllamaBridge::DispatchSource;
     using OllamaRouter::Where;
+    DispatchSource const origin = OriginOf(source);
+    bool const isFar = origin == DispatchSource::Guild || origin == DispatchSource::Channel;
     Where const where = source == SRC_WHISPER_LOCAL ? Where::Whisper
                         : source == SRC_PARTY_LOCAL ? Where::Party
+                        : isFar                     ? Where::Channel
                                                     : Where::Nearby;
+    std::vector<Player*> reached = bots;
+    // A guild's or channel's members are never walked: beside the bots around, those the speaker talked with lately.
+    if (isFar)
+        for (BridgeBinding const& binding : g_bridgeBindings)
+        {
+            OllamaBridge::DispatchGuard const& guard = binding.view.guard;
+            Player* bot = guard.speakerGuid == speaker->GetGUID().GetRawValue()
+                              ? ObjectAccessor::FindConnectedPlayer(ObjectGuid(guard.scope.botGuid))
+                              : nullptr;
+            if (bot && std::find(reached.begin(), reached.end(), bot) == reached.end())
+                reached.push_back(bot);
+        }
     std::vector<OllamaRouter::Listener> candidates;
-    for (Player* bot : bots)
-        if (where != Where::Nearby || Understands(bot, language))
+    for (Player* bot : reached)
+        if (Hears(bot, speaker, origin, language, place))
             candidates.push_back(ReadCandidate(bot, speaker));
 
     // A crowd is not read whole: the closest who can answer, as many as the router takes.
@@ -844,16 +924,16 @@ void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t langua
             break;
 
         Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(candidate.guid));
-        if (bot && ReadListener(bot, speaker, source, candidate))
+        if (bot && ReadListener(bot, speaker, source, place, candidate))
             listeners.push_back(std::move(candidate));
     }
 
-    std::string const scopeKey = BridgeWakeScopeKey(speaker, source);
+    std::string const scopeKey = BridgeWakeScopeKey(speaker, source, place);
     OllamaRouter::Choice const choice = OllamaRouter::Choose(where, text, listeners);
     if (choice.direct)
     {
         if (Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(choice.direct)))
-            BridgeSubmit(bot, speaker, source, text, true, scopeKey);
+            BridgeSubmit(bot, speaker, source, text, true, scopeKey, nullptr, {}, place);
         return;
     }
     if (!choice.route)
@@ -875,7 +955,8 @@ void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t langua
     ask.text = text;
     ask.listeners = std::move(listeners);
     uint64_t const waiting = g_routedLines.Add(scopeKey);
-    auto const done = [waiting, speakerGuid, source, text, scopeKey](std::vector<OllamaRouter::Pick> const& picks)
+    auto const done =
+        [waiting, speakerGuid, source, text, scopeKey, place](std::vector<OllamaRouter::Pick> const& picks)
     {
         g_routedLines.Done(waiting);
         for (OllamaRouter::Pick const& pick : picks)
@@ -884,7 +965,7 @@ void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t langua
             Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(pick.guid));
             if (speaker && bot)
                 BridgeSubmit(bot, speaker, source, text, pick.reason == OllamaRouter::Addressed, scopeKey, nullptr,
-                             pick.reason);
+                             pick.reason, place);
         }
     };
     if (!OllamaDispatch_Route(std::move(ask), done))
@@ -1024,7 +1105,7 @@ void OllamaChat_BridgeRefresh()
             BindingCapture current;
             auto const& guard = it->view.guard;
             keep = BridgeCapture(guard.scope.botGuid, guard.speakerGuid, guard.source, current, nullptr,
-                                 guard.hearerGuid, it->view.partyAnyRange) &&
+                                 guard.hearerGuid, it->view.partyAnyRange, guard.place) &&
                    BridgeSame(*it, current);
             if (keep)
                 BridgeKeep(*it, std::move(current), now);
@@ -1091,6 +1172,12 @@ bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch)
         case DispatchSource::Yell:
             source = SRC_YELL_LOCAL;
             break;
+        case DispatchSource::Guild:
+            source = SRC_GUILD_LOCAL;
+            break;
+        case DispatchSource::Channel:
+            source = SRC_GENERAL_LOCAL;
+            break;
         default:
             return false;
     }
@@ -1099,6 +1186,6 @@ bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch)
     if (!bot || !partner || !bot->IsInWorld() || !partner->IsInWorld())
         return false;
     // One generation like the partner's line: fixed in-world text, not addressed (a failure stays silent), 30 s.
-    return BridgeSubmit(bot, partner, source, WakeText(watch.condition), false, BridgeWakeScopeKey(partner, source),
-                        &watch);
+    return BridgeSubmit(bot, partner, source, WakeText(watch.condition), false,
+                        BridgeWakeScopeKey(partner, source, watch.place), &watch, {}, watch.place);
 }

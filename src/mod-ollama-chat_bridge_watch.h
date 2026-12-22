@@ -110,6 +110,7 @@ struct Watch
     uint64_t botGuid = 0;
     uint64_t partnerGuid = 0;
     DispatchSource source{};
+    ChannelPlace place;
     std::string channel;
     std::string contextId;
     WatchCondition condition = WatchCondition::Time;

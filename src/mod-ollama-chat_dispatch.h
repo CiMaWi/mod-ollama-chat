@@ -45,6 +45,8 @@ class PostMapJoin;
 // membership stays exact, including custom (unnumbered) channels, from any
 // thread.
 bool OllamaIsOnChannel(Channel const* channel, ObjectGuid guid);
+// The channel of this full name on the player's side, null for none.
+Channel* OllamaResolveChannel(Player* player, std::string const& name);
 
 struct OllamaChatRequest
 {

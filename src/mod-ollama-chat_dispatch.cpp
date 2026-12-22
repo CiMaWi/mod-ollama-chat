@@ -320,18 +320,6 @@ bool PrepareBridge(Completion& c)
     return true;
 }
 
-    Channel* ResolveChannel(Player* bot, std::string const& channelName)
-    {
-        if (!bot || channelName.empty())
-            return nullptr;
-
-        ChannelMgr* mgr = ChannelMgr::forTeam(bot->GetTeamId());
-        if (!mgr)
-            return nullptr;
-
-        return mgr->GetChannel(channelName, bot);
-    }
-
     bool AnyoneInRange(Player* bot, float distance)
     {
         if (!bot || !bot->IsInWorld() || distance <= 0.0f)
@@ -362,7 +350,7 @@ bool PrepareBridge(Completion& c)
         {
             case SRC_GENERAL_LOCAL:
             {
-                Channel* channel = ResolveChannel(bot, c.request.channelName);
+                Channel* channel = OllamaResolveChannel(bot, c.request.channelName);
                 if (!channel || !OllamaIsOnChannel(channel, bot->GetGUID()))
                     return false;
 
@@ -652,13 +640,18 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
         case SRC_PARTY_LOCAL:
             source = DispatchSource::Party;
             break;
+        case SRC_GUILD_LOCAL:
+            source = DispatchSource::Guild;
+            break;
+        case SRC_GENERAL_LOCAL:
+            source = DispatchSource::Channel;
+            break;
         default:
             return false;
     }
-    // A say or yell that is not addressed needs a reason to be answered: the router's, a wake, a cause, a bot's line
-    if (guard.source != source ||
-        ((source == DispatchSource::Say || source == DispatchSource::Yell) && !input.directAddress &&
-         input.routeReason.empty() && input.wakeCondition.empty() && input.cause.empty() && input.speakerBot.empty()))
+    // An open line that is not addressed needs a reason to be answered: the router's, a wake, a cause, a bot's line
+    if (guard.source != source || (IsOpenPlace(source) && !input.directAddress && input.routeReason.empty() &&
+                                   input.wakeCondition.empty() && input.cause.empty() && input.speakerBot.empty()))
         return false;
     auto settings = OllamaConfig_Snapshot();
     Identity const identity{settings.bridge.instance, settings.bridge.provider, settings.bridge.endpoint, scope.epoch};
@@ -671,9 +664,9 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
     request.bridgeGeneration = ticket.generation;
     request.bridgeSettings = std::move(settings);
     request.bridgeTicket = ticket;
+    request.channelName = guard.place.name;
+    request.channelId = guard.place.id;
     request.bridgeGuard = std::move(guard);
-    request.channelName.clear();
-    request.channelId = 0;
     Completion pending;
     pending.request = std::move(request);
     pending.bridgeSlot = std::move(slot);
@@ -972,6 +965,12 @@ OllamaDispatchStats OllamaDispatch_GetStats()
     stats.totalFailed           = g_totalFailed.load();
 
     return stats;
+}
+
+Channel* OllamaResolveChannel(Player* player, std::string const& name)
+{
+    ChannelMgr* mgr = player && !name.empty() ? ChannelMgr::forTeam(player->GetTeamId()) : nullptr;
+    return mgr ? mgr->GetChannel(name, player, false) : nullptr;
 }
 
 bool OllamaIsOnChannel(Channel const* channel, ObjectGuid guid)

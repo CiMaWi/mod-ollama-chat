@@ -28,6 +28,10 @@ strings; zero cannot identify an actual game unit. Times are integral millisecon
 Expiry is at equality on either wall or captured monotonic clock. Maximum captured remaining lifetime is 120000 ms;
 work replies must preserve the original wall deadline exactly. Wall-clock rollback cannot extend monotonic expiry.
 
+A line in guild chat or in the General, Trade or LocalDefense channel (LC27) has the generation's channel `direct`, as a
+whisper, a say and a yell have, with a context of its own per speaker and channel, and one more observation that says
+where it was said ("It was said in guild chat."). Its `route` has the scope `channel`.
+
 | Type | Additional exact fields | Owner/direction |
 | --- | --- | --- |
 | query | controllerGuid, botGuid, query:"observable_group" or "catalogue", or query:"bot_state" with topic (route: and place) | Authenticated native to game |

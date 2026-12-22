@@ -135,6 +135,15 @@ struct Context
     int64_t originUnixMs = 0;  // The player's line that started this conversation's chain.
 };
 
+// LC27: the built-in channel a channel line was said in and its answer goes to; no name for every other line.
+struct ChannelPlace
+{
+    uint32_t id = 0;
+    std::string name;  // With its zone ("General - Westfall"): another zone's is another channel of the same id.
+
+    bool operator==(ChannelPlace const& other) const = default;
+};
+
 // Exact captured game binding; owned values only, never a grant supplied by the model.
 struct WorldScope
 {
