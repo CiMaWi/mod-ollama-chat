@@ -7,6 +7,9 @@
 #include "mod-ollama-chat_roleplay.h"
 #include "mod-ollama-chat-utilities.h"
 #include "mod-ollama-chat_lab.h"
+#include "BridgeAbilities.h"
+#include "BridgeIntentEffect.h"
+#include "Group.h"
 #include "Log.h"
 #include "DatabaseEnv.h"
 #include "Chat.h"
@@ -18,7 +21,16 @@
 #include "RandomPlayerbotMgr.h"
 #include <fmt/core.h>
 
+#include <span>
+#include <vector>
+
 using namespace Acore::ChatCommands;
+
+namespace
+{
+// World thread only: written by the console, run and emptied by the next world tick.
+std::vector<PlayerbotBridge::Order> g_labOrders;
+}  // namespace
 
 OllamaChatConfigCommand::OllamaChatConfigCommand()
     : CommandScript("OllamaChatConfigCommand")
@@ -30,7 +42,8 @@ ChatCommandTable OllamaChatConfigCommand::GetCommands() const
     // J5e: lab-only test helpers (no config option; administrators and the console).
     static ChatCommandTable ollamaLabCommandTable =
     {
-        { "logout", HandleOllamaLabLogoutCommand, SEC_ADMINISTRATOR, Console::Yes }
+        { "logout", HandleOllamaLabLogoutCommand, SEC_ADMINISTRATOR, Console::Yes },
+        { "act",    HandleOllamaLabActCommand,    SEC_ADMINISTRATOR, Console::Yes }
     };
 
     static ChatCommandTable ollamaReloadCommandTable =
@@ -75,6 +88,61 @@ bool OllamaChatConfigCommand::HandleOllamaLabLogoutCommand(ChatHandler* handler,
     LOG_INFO("module.ollamachat", "{}", message);
     handler->SendSysMessage(message);
     return true;
+}
+
+// LC29a: `.ollama lab act <bot> <partner> <act> [<choice word>]` has the bot run one act with any player, a bot too, as
+// its conversation partner, past the bridge and the module's own gate (BridgePartnerAllowed): playerbots' executor
+// decides. Only from the console, whose commands run on the world thread.
+bool OllamaChatConfigCommand::HandleOllamaLabActCommand(ChatHandler* handler, std::string botName,
+                                                        std::string partnerName, std::string act,
+                                                        Optional<std::string> choice)
+{
+    auto const refuse = [handler](std::string const& why)
+    {
+        handler->SendSysMessage("Lab act: refused, " + why);
+        handler->SetSentErrorMessage(true);
+        return false;
+    };
+    if (!handler->IsConsole())
+        return refuse("only from the console.");
+
+    Player* bot = ObjectAccessor::FindPlayerByName(botName);
+    Player* partner = ObjectAccessor::FindPlayerByName(partnerName);
+    if (!bot || !partner)
+        return refuse((bot ? partnerName : botName) + " is not online.");
+
+    PlayerbotBridge::AbilityRow const* row = PlayerbotBridge::FindRow(act);
+    if (!row)
+        return refuse("no act " + act + ".");
+
+    PlayerbotBridge::Order order;
+    order.Operation = row->Operation;
+    order.Bot = bot->GetGUID().GetRawValue();
+    order.Controller = partner->GetGUID().GetRawValue();
+    order.Group = bot->GetGroup() ? bot->GetGroup()->GetGUID().GetRawValue() : 0;
+    if (choice)
+    {
+        auto const* param = PlayerbotBridge::ParamOf(*row, PlayerbotBridge::OrderField::Choice);
+        std::size_t const count = param ? param->Choices.size() : 0;
+        std::size_t index = 0;
+        while (index < count && *choice != param->Choices[index])
+            ++index;
+        if (index == count)
+            return refuse(act + " takes no " + *choice + ".");
+
+        order.Choice = static_cast<uint8_t>(index);
+    }
+    g_labOrders.push_back(order);
+    handler->SendSysMessage("Lab act: " + act + " queued for " + botName + ", partner " + partnerName + ".");
+    return true;
+}
+
+void OllamaChat_RunLabOrders(PlayerbotBridge::PostMapJoin const& join)
+{
+    std::vector<PlayerbotBridge::Order> orders;
+    orders.swap(g_labOrders);
+    for (PlayerbotBridge::Order const& order : orders)
+        PlayerbotBridge::Execute(join, std::span<PlayerbotBridge::Order const>(&order, 1), [] { return true; });
 }
 
 bool OllamaChatConfigCommand::HandleOllamaReloadCommand(ChatHandler* handler)

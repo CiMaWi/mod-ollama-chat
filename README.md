@@ -47,6 +47,8 @@ All commands need `SEC_ADMINISTRATOR` and also work from the console without the
   counters, governor state (including why replies were suppressed), and the last error. Run this first when bots go
   quiet.
 - `.ollama lab logout <botName>`: lab helper; logs one bot out through the holder that owns it.
+- `.ollama lab act <botName> <partnerName> <act> [<choice>]`: lab helper, console only; the bot runs one act with that
+  player, a bot too, as its conversation partner.
 
 ## Conversation Control
 

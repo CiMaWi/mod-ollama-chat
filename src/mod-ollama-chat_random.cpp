@@ -1,4 +1,5 @@
 #include "mod-ollama-chat_random.h"
+#include "mod-ollama-chat_command.h"
 #include "mod-ollama-chat_config.h"
 #include "mod-ollama-chat_dispatch.h"
 #include "mod-ollama-chat_governor.h"
@@ -17,6 +18,7 @@ void OllamaBotRandomChatter::OnUpdate(uint32 diff)
     // its watch counters and returns.
     PlayerbotBridge::PostMapJoin const join;
     OllamaDispatch_Update(diff, join);
+    OllamaChat_RunLabOrders(join);
 
     if (!g_Enable)
         return;

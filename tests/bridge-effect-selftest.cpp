@@ -407,7 +407,7 @@ void ResultMapping()
 
     // LC36a: every refusal of playerbots reaches the step in playerbots' words, and the order, left unworded, takes its
     // ending step's. None reads cannot_now.
-    for (unsigned value = 0; value <= static_cast<unsigned>(PlayerbotBridge::Refusal::QuestAbroad); ++value)
+    for (unsigned value = 0; value <= static_cast<unsigned>(PlayerbotBridge::Refusal::OnlyTalk); ++value)
     {
         auto const why = static_cast<PlayerbotBridge::Refusal>(value);
         auto const cannot = DescribeRefusal(CommandRefusal::CannotNow);
