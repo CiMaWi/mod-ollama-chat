@@ -61,7 +61,6 @@ extern uint32_t g_MaxReplyLength;
 // Conversation governor
 // --------------------------------------------
 extern uint8_t  g_MaxChainDepth;
-extern uint32_t g_ChainChanceDecayPct;
 extern bool     g_RequireRecentHuman;
 extern uint32_t g_HumanWindowSeconds;
 extern uint32_t g_BotCooldownSeconds;

@@ -14,6 +14,15 @@
             "success": "PASS \\d+ starter reader checks"
         },
         {
+            "file": "bridge-chains-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot",
+                "{playerbots}/src/Bot/Debug"
+            ],
+            "success": "PASS \\d+ bot chain checks"
+        },
+        {
             "file": "bridge-channel-dispatch-selftest.cpp",
             "includes": [
                 "src",

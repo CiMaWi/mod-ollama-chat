@@ -61,8 +61,8 @@ section of the config file:
 | **Repetition scoring** | The same line twice, and the same *opening phrase* twice, scored against the bot's own recent lines and the channel's recent traffic. |
 
 Only a real player's line in say, yell, party or a whisper opens a bridge request. The bot-to-bot brakes (the
-audience rule `OllamaChat.BotConversation.RequireRecentHuman`, the chain depth `MaxChainDepth` and `ChanceDecayPct`)
-stay in the governor for a later bot-to-bot step; no path reaches them now.
+audience rule `OllamaChat.BotConversation.RequireRecentHuman`, the chain depth `MaxChainDepth`, whose rule is
+`src/mod-ollama-chat_bridge_chains.h`) wait for the module's router requests; no path reaches them now.
 
 ## Roleplay Mode
 

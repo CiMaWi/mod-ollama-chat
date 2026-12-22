@@ -59,6 +59,7 @@ struct DispatchGuard
     WorldScope scope;
     DispatchSource source = DispatchSource::Unsupported;
     uint64_t speakerGuid = 0;
+    uint64_t hearerGuid = 0;  // LC29c: the person who hears the bot when the speaker is another bot; else 0
     uint64_t groupGuid = 0;
     uint32_t mapId = 0;
     uint32_t instanceId = 0;

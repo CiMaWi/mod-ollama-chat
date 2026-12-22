@@ -257,24 +257,18 @@ OllamaChat.MaxReplyLength = 240
 #
 #   OLLAMA CHAT - CONVERSATION GOVERNOR
 #
-#   Four independent brakes, because bot chat runs away in four different ways.
+#   Several independent brakes, because bot chat runs away in four different ways.
 #   If bots are talking endlessly among themselves, these are the settings to
 #   reach for -- in particular RequireRecentHuman, which does most of the work.
 #
 ###############################################################################
 
 #    OllamaChat.BotConversation.MaxChainDepth
-#        How many bot-replies-to-bot hops a conversation may run before it is
-#        cut. A message from a real player is depth 0.
-#        Default: 3
-OllamaChat.BotConversation.MaxChainDepth = 3
-
-#    OllamaChat.BotConversation.ChanceDecayPct
-#        Reply chance multiplier applied at each hop, as a percentage. At 50, a
-#        20% base chance becomes 10% at depth 1 and 5% at depth 2, so chains
-#        run out of energy on their own well before the hard ceiling.
-#        Default: 50
-OllamaChat.BotConversation.ChanceDecayPct = 50
+#        How many bot lines may follow each other: the first (a reply to a
+#        real player, or a remark of the bot's own) and the other bots' answers
+#        to it. A real player's line ends them. 0 or 1: bots never answer bots.
+#        Default: 2
+OllamaChat.BotConversation.MaxChainDepth = 2
 
 #    OllamaChat.BotConversation.RequireRecentHuman
 #        Bots may only reply to OTHER BOTS while a real player has spoken in

@@ -184,9 +184,9 @@ bool OllamaChatConfigCommand::HandleOllamaStatusCommand(ChatHandler* handler)
 
     handler->PSendSysMessage("Governor: {} bots, {} scopes tracked, {} sends in the last minute",
                              gov.trackedBots, gov.trackedScopes, gov.sendsLastMinute);
-    handler->PSendSysMessage("Blocked: {} cooldown, {} rate, {} repetition, {} chain-depth, {} no-audience",
+    handler->PSendSysMessage("Blocked: {} cooldown, {} rate, {} repetition, {} no-audience",
                              gov.blockedCooldown, gov.blockedRate, gov.blockedRepetition,
-                             gov.blockedChainDepth, gov.blockedNoAudience);
+                             gov.blockedNoAudience);
 
     handler->PSendSysMessage("Roleplay: {} (strictness {})   Emote reactions: {}",
                              g_RoleplayEnable ? "on" : "off",

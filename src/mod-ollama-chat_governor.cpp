@@ -271,30 +271,6 @@ bool Governor_HasRecentHuman(const std::string& scopeKey)
     return false;
 }
 
-// --- chain depth ----------------------------------------------------------
-
-bool Governor_ChainDepthAllowed(uint8_t depth)
-{
-    if (depth < g_MaxChainDepth)
-        return true;
-
-    std::lock_guard<std::mutex> lock(g_mutex);
-    ++g_stats.blockedChainDepth;
-    return false;
-}
-
-uint32_t Governor_ApplyChainDecay(uint32_t baseChancePct, uint8_t depth)
-{
-    if (depth == 0 || g_ChainChanceDecayPct >= 100)
-        return baseChancePct;
-
-    double chance = baseChancePct;
-    for (uint8_t i = 0; i < depth; ++i)
-        chance = chance * double(g_ChainChanceDecayPct) / 100.0;
-
-    return static_cast<uint32_t>(chance + 0.5);
-}
-
 // --- open conversations ---------------------------------------------------
 
 // Record that this bot just answered this player here. Call it only when the

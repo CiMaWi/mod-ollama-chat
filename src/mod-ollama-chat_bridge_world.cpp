@@ -429,19 +429,32 @@ DispatchSlot DispatchSlot::Acquire()
 
 std::size_t DispatchSlot::Used() { return _used.load(); }
 
+namespace
+{
+// A person speaks, or (LC29c) a person in the audience hears a bot's answer to another bot, by speech only
+bool ForAPerson(DispatchGuard const& guard, Context const& input)
+{
+    if (input.speakerBot.empty())
+        return guard.humanSpeaker;
+    return !guard.humanSpeaker && input.speechOnly && guard.source != DispatchSource::Whisper &&
+           guard.hearerGuid != guard.speakerGuid && guard.hearerGuid != guard.scope.botGuid &&
+           std::binary_search(guard.audience.begin(), guard.audience.end(), guard.hearerGuid);
+}
+}  // namespace
+
 bool DispatchGuardCurrent(WorldTicket const& ticket, DispatchGuard const& captured, DispatchGuard const& current,
                           Clock now)
 {
     if (!ticket.generation || Expired(ticket.request.deadline, now) || !(ticket.scope == captured.scope) ||
-        !(captured.scope == current.scope) || !current.humanSpeaker || !current.authority || !current.perceptible ||
-        !current.audienceOnline || !captured.humanSpeaker || !captured.authority || !captured.perceptible ||
-        !captured.audienceOnline || current.source == DispatchSource::Unsupported ||
-        current.source != captured.source || !current.speakerGuid || current.speakerGuid != captured.speakerGuid ||
-        current.speakerGuid != ticket.request.input.speakerGuid || current.groupGuid != captured.groupGuid ||
-        current.mapId != captured.mapId || current.instanceId != captured.instanceId || !current.phaseMask ||
-        current.phaseMask != captured.phaseMask || current.audience != captured.audience || current.audience.empty() ||
-        current.audience.size() > 40 || !std::is_sorted(current.audience.begin(), current.audience.end()) ||
-        current.audience.front() == 0 ||
+        !(captured.scope == current.scope) || !ForAPerson(current, ticket.request.input) || !current.authority ||
+        !current.perceptible || !current.audienceOnline || !ForAPerson(captured, ticket.request.input) ||
+        !captured.authority || !captured.perceptible || !captured.audienceOnline ||
+        current.source == DispatchSource::Unsupported || current.source != captured.source || !current.speakerGuid ||
+        current.speakerGuid != captured.speakerGuid || current.speakerGuid != ticket.request.input.speakerGuid ||
+        current.groupGuid != captured.groupGuid || current.mapId != captured.mapId ||
+        current.instanceId != captured.instanceId || !current.phaseMask || current.phaseMask != captured.phaseMask ||
+        current.audience != captured.audience || current.audience.empty() || current.audience.size() > 40 ||
+        !std::is_sorted(current.audience.begin(), current.audience.end()) || current.audience.front() == 0 ||
         std::adjacent_find(current.audience.begin(), current.audience.end()) != current.audience.end() ||
         !std::binary_search(current.audience.begin(), current.audience.end(), current.speakerGuid) ||
         !std::binary_search(current.audience.begin(), current.audience.end(), ticket.request.botGuid))

@@ -613,8 +613,9 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
         default:
             return false;
     }
-    if (guard.source != source || ((source == DispatchSource::Say || source == DispatchSource::Yell) &&
-                                   !input.directAddress && input.wakeCondition.empty() && input.cause.empty()))
+    if (guard.source != source ||
+        ((source == DispatchSource::Say || source == DispatchSource::Yell) && !input.directAddress &&
+         input.wakeCondition.empty() && input.cause.empty() && input.speakerBot.empty()))
         return false;
     auto settings = OllamaConfig_Snapshot();
     Identity const identity{settings.bridge.instance, settings.bridge.provider, settings.bridge.endpoint, scope.epoch};

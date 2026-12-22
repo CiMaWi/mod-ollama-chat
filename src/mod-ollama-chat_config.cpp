@@ -52,8 +52,7 @@ uint32_t g_MaxReplyLength                = 240;
 // --------------------------------------------
 // Conversation governor
 // --------------------------------------------
-uint8_t  g_MaxChainDepth                 = 3;
-uint32_t g_ChainChanceDecayPct           = 50;
+uint8_t  g_MaxChainDepth                 = 2;
 bool     g_RequireRecentHuman            = true;
 uint32_t g_HumanWindowSeconds            = 120;
 uint32_t g_BotCooldownSeconds            = 45;
@@ -146,8 +145,7 @@ void LoadOllamaChatConfig()
     g_MaxReplyLength                  = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxReplyLength", 240);
 
     // --- Conversation governor -------------------------------------------
-    g_MaxChainDepth                   = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.MaxChainDepth", 3));
-    g_ChainChanceDecayPct             = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.ChanceDecayPct", 50);
+    g_MaxChainDepth                   = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.MaxChainDepth", 2));
     g_RequireRecentHuman              = sConfigMgr->GetOption<bool>("OllamaChat.BotConversation.RequireRecentHuman", true);
     g_HumanWindowSeconds              = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.HumanWindowSeconds", 120);
     g_BotCooldownSeconds              = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.PerBotSeconds", 45);

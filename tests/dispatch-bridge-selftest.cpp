@@ -1603,6 +1603,85 @@ void SplitTests()
     Reset();
 }
 
+// LC29c: another bot's line opens one unaddressed turn of speech only, with that bot as the partner, where a person
+// of the bot's team hears it; without such a person, by whisper, or once they are gone, nothing is said.
+void BotLineTests()
+{
+    using namespace OllamaBridge;
+    auto const fixture = []
+    {
+        AdapterFixture();
+        players[0].guid = 11;
+        secondBot = true;
+        players[3].human = false;
+        party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}, {ObjectGuid(44)}};
+    };
+    auto const line = [](ChatChannelSourceLocal source, unsigned hearer = 2, unsigned speaker = 3)
+    { return BridgeBotLine(&players[0], &players[speaker], &players[hearer], source, "Fine weather for it.", "key"); };
+    for (auto const source : {SRC_SAY_LOCAL, SRC_YELL_LOCAL, SRC_PARTY_LOCAL})
+    {
+        fixture();
+        Check(line(source), "bot line: admitted where a person hears it");
+        auto const& request = g_queue.back().request;
+        auto const& input = request.bridgeTicket.request.input;
+        auto const& audience = request.bridgeGuard.audience;
+        Check(input.speakerBot == "Person3" && input.speechOnly && input.text == "Fine weather for it." &&
+                  !input.directAddress && !request.directAddress &&
+                  request.bridgeTicket.scope.controllerGuid == players[3].guid,
+              "bot line: the bot is the partner, speech only, never addressed");
+        Check(!request.bridgeGuard.humanSpeaker && request.bridgeGuard.hearerGuid == players[2].guid &&
+                  std::binary_search(audience.begin(), audience.end(), players[2].guid),
+              "bot line: the person who hears it is in the audience");
+        Check(!line(source), "bot line: a conversation that waits for an answer takes no second line");
+        Completion done = Finish();
+        Check(PrepareBridge(done), "bot line: the answer is prepared");
+        DeliverBridge(done, {});
+        Check(routeCalls == 1, "bot line: the answer goes out");
+    }
+    fixture();
+    Check(!line(SRC_WHISPER_LOCAL), "bot line: bots never whisper to each other");
+    players[5].human = false;
+    Check(!line(SRC_SAY_LOCAL, 3) && !line(SRC_SAY_LOCAL, 5), "bot line: a bot is no hearer");
+    Check(!line(SRC_SAY_LOCAL, 2, 1), "bot line: a person's line is not a bot's");
+    Check(!BridgeSubmit(&players[0], &players[3], SRC_SAY_LOCAL, "Come here.", true, "key"),
+          "bot line: a bot's line without a hearer opens nothing");
+    players[2].team = 1;
+    Check(!line(SRC_SAY_LOCAL), "bot line: a hearer of the other team does not count");
+    players[2].team = 0;
+    players[2].distance = 1000;
+    Check(!line(SRC_SAY_LOCAL), "bot line: a hearer out of range does not count");
+    players[2].distance = 0;
+    party.members = {{ObjectGuid(11)}, {ObjectGuid(44)}};
+    Check(!line(SRC_PARTY_LOCAL), "bot line: a hearer outside the party does not count");
+    fixture();
+    Check(line(SRC_SAY_LOCAL), "bot line: loss fixture");
+    Completion done = Finish();
+    Check(PrepareBridge(done), "bot line: loss prepared");
+    players[2].online = false;
+    DeliverBridge(done, {});
+    Check(!routeCalls, "bot line: the person gone, the answer stays unsaid");
+    done = {};
+    fixture();
+    Check(line(SRC_SAY_LOCAL), "bot line: guard fixture");
+    auto const ticket = g_queue.back().request.bridgeTicket;
+    auto const guard = g_queue.back().request.bridgeGuard;
+    auto const now = Now();
+    Check(DispatchGuardCurrent(ticket, guard, guard, now), "bot line: its guard holds");
+    auto changed = guard;
+    changed.hearerGuid = 0;
+    Check(!DispatchGuardCurrent(ticket, guard, changed, now), "bot line: no hearer, no line");
+    changed = guard;
+    changed.hearerGuid = players[5].guid;
+    Check(!DispatchGuardCurrent(ticket, guard, changed, now), "bot line: a hearer outside the audience");
+    auto acting = ticket;
+    acting.request.input.speechOnly = false;
+    Check(!DispatchGuardCurrent(acting, guard, guard, now), "bot line: a turn that may act is refused");
+    acting = ticket;
+    acting.request.input.speakerBot.clear();
+    Check(!DispatchGuardCurrent(acting, guard, guard, now), "bot line: a bot never passes as a person");
+    AdapterFixture();
+}
+
 int main()
 {
     if (!InstallTestAbilities())  // LC3: the verbs and topics are the installed index's.
@@ -1625,6 +1704,7 @@ int main()
         AdapterTests();
         StateTests();
         BindingTests();
+        BotLineTests();
         g_queue.clear();
         g_done.clear();
         Check(!OllamaBridge::DispatchSlot::Used(), "final no leaked slots");

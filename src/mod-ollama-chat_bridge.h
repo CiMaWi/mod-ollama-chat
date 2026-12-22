@@ -107,6 +107,9 @@ struct Context
     // in place of text (exactly one of the two), sent with speechOnly and without speakerGuid; the speaker stays the
     // listener here, as the binding's partner.
     std::string cause;
+    // LC29c: the name of the bot whose line `text` is; the speaker is that bot. Sent as speakerBot {guid, name} in
+    // place of speakerGuid, always with speechOnly, never on a wake. Empty: a person's line or a cause turn.
+    std::string speakerBot;
     bool speechOnly = false;
     std::string memory;
     std::string groupScope;

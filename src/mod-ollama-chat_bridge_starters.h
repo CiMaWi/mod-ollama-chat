@@ -34,6 +34,9 @@ constexpr uint32_t DEFAULT_TURNS = 2;
 // The most chatter turns one scope hears in CHATTER_WINDOW_MS
 constexpr uint32_t CHATTER_PER_MINUTE = 3;
 constexpr uint64_t CHATTER_WINDOW_MS = 60000;
+// The longest a turn waits for its line; under the window, so a turn's place outlives its wait
+constexpr int64_t TURN_LIFE_MS = 30000;
+static_assert(static_cast<uint64_t>(TURN_LIFE_MS) < CHATTER_WINDOW_MS);
 
 struct Turn
 {
@@ -85,6 +88,61 @@ inline std::string Cause(StarterRules::Entry const& entry)
     return cause;
 }
 
+// The chatter of the last minute by scope: the starters' and the answers between bots (LC29c, bridge_chains.h). A turn
+// takes its place when it opens; from when its line goes out the place holds for the window, so no minute hears more
+// than CHATTER_PER_MINUTE lines. World thread only.
+class Chatter
+{
+public:
+    // cause: the starter's sentence; empty for an answer between bots
+    void Opened(std::string const& scope, uint32_t bot, std::string const& cause, uint64_t nowMs)
+    {
+        Forget(nowMs);
+        _places.push_back({scope, bot, cause, nowMs, false});
+    }
+
+    void WentOut(std::string const& scope, uint32_t bot, uint64_t nowMs)
+    {
+        for (Place& place : _places)
+            if (!place.out && place.bot == bot && place.scope == scope)
+            {
+                place.out = true;
+                place.atMs = nowMs;
+                return;
+            }
+    }
+
+    uint32_t Count(std::string const& scope, uint64_t nowMs) const
+    {
+        return static_cast<uint32_t>(
+            std::count_if(_places.begin(), _places.end(), [&](Place const& place)
+                          { return place.scope == scope && nowMs < place.atMs + CHATTER_WINDOW_MS; }));
+    }
+
+    bool Spoken(std::string const& scope, std::string const& cause, uint64_t nowMs) const
+    {
+        return std::any_of(_places.begin(), _places.end(), [&](Place const& place)
+                           { return place.scope == scope && place.cause == cause && nowMs < place.atMs + STALE_MS; });
+    }
+
+private:
+    struct Place
+    {
+        std::string scope;
+        uint32_t bot;
+        std::string cause;
+        uint64_t atMs;  // opened, then went out
+        bool out;
+    };
+
+    void Forget(uint64_t nowMs)
+    {
+        std::erase_if(_places, [nowMs](Place const& place) { return nowMs >= place.atMs + CHATTER_WINDOW_MS; });
+    }
+
+    std::vector<Place> _places;  // at most CHATTER_PER_MINUTE per scope
+};
+
 // Each listener's high-water mark (the inbox's sequence number of the last entry looked at). World thread only.
 class Reader
 {
@@ -118,8 +176,6 @@ public:
             else
                 (Asking(entry.StarterKind) ? asking : chatter).push_back(&entry);
         }
-
-        std::erase_if(_spoken, [nowMs](Spoken const& spoken) { return nowMs >= spoken.atMs + CHATTER_WINDOW_MS; });
 
         auto const speak = [&](StarterRules::Entry const& entry)
         {
@@ -158,27 +214,19 @@ public:
             }
 
             std::string const cause = Cause(*entry);
-            uint32_t said = 0;
-            bool known = false;
-            for (Spoken const& spoken : _spoken)
-            {
-                if (spoken.scope != key)
-                    continue;
-
-                ++said;
-                known = known || (nowMs < spoken.atMs + STALE_MS && spoken.cause == cause);
-            }
-
-            if (known)
+            if (_said.Spoken(key, cause, nowMs))
                 ++pass.grouped;
-            else if (said >= CHATTER_PER_MINUTE)
+            else if (_said.Count(key, nowMs) >= CHATTER_PER_MINUTE)
                 ++pass.budgeted;
             else if (speak(*entry))
-                _spoken.push_back({key, cause, nowMs});
+                _said.Opened(key, entry->Bot, cause, nowMs);
         }
 
         return pass;
     }
+
+    // The budget the answers between bots share
+    Chatter& Said() { return _said; }
 
     // Keep the marks of the listeners online only
     void Retain(std::vector<uint64_t> const& listeners)
@@ -191,16 +239,8 @@ public:
     }
 
 private:
-    // A chatter turn that opened
-    struct Spoken
-    {
-        std::string scope;
-        std::string cause;
-        uint64_t atMs;
-    };
-
     std::unordered_map<uint64_t, uint64_t> _marks;
-    std::vector<Spoken> _spoken;  // at most CHATTER_PER_MINUTE per scope, the last CHATTER_WINDOW_MS
+    Chatter _said;
 };
 }  // namespace OllamaStarters
 

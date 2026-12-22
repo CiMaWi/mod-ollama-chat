@@ -26,8 +26,10 @@ bool ValidContext(Context const& input)
     if (!input.speakerGuid || input.channel.empty() || input.channel.size() > 128 ||
         input.text.empty() == input.cause.empty() || input.text.size() > MaxTextBytes ||
         input.cause.size() > MaxTextBytes || (!input.cause.empty() && !input.wakeCondition.empty()) ||
-        input.memory.size() > 8192 || input.groupScope.size() > 128 ||
-        input.observations.size() > 32 || input.party.size() > 40)
+        input.speakerBot.size() > 128 ||
+        (!input.speakerBot.empty() && (!input.cause.empty() || !input.wakeCondition.empty() || !input.speechOnly)) ||
+        input.memory.size() > 8192 || input.groupScope.size() > 128 || input.observations.size() > 32 ||
+        input.party.size() > 40)
         return false;
 
     for (auto const& observation : input.observations)
@@ -551,6 +553,12 @@ bool Build(Settings const& settings, Request const& request, Clock now, std::str
             envelope["input"].erase("text");
             envelope["input"].erase("speakerGuid");
             envelope["input"]["cause"] = input.cause;
+        }
+        // LC29c: another bot's line
+        if (!input.speakerBot.empty())
+        {
+            envelope["input"].erase("speakerGuid");
+            envelope["input"]["speakerBot"] = {{"guid", std::to_string(input.speakerGuid)}, {"name", input.speakerBot}};
         }
         if (input.speechOnly)
             envelope["input"]["speechOnly"] = true;

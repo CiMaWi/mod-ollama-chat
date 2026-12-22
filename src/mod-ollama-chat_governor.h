@@ -8,13 +8,13 @@
 // --------------------------------------------------------------------------
 // Conversation governor.
 //
-// Four independent brakes, because bot chat fails in four different ways:
+// Three independent brakes, because bot chat fails in different ways (how long
+// bots may talk to each other is mod-ollama-chat_bridge_chains.h):
 //
-//   1. Chain depth + decay  -- stops a bot->bot reply chain running away.
-//   2. The audience rule    -- bots only answer other bots while a real player
+//   1. The audience rule    -- bots only answer other bots while a real player
 //                              has spoken in that scope recently.
-//   3. Cooldowns and rates  -- stops one bot, or one crowd, dominating.
-//   4. Repetition scoring   -- stops the same line, and the same opener,
+//   2. Cooldowns and rates  -- stops one bot, or one crowd, dominating.
+//   3. Repetition scoring   -- stops the same line, and the same opener,
 //                              being said twice.
 //
 // All entry points are mutex-guarded; the dispatcher consults some of these
@@ -33,11 +33,6 @@ std::string Governor_MakeScopeKey(const char* sourceName, uint32_t channelId,
 
 void Governor_NoteHumanMessage(const std::string& scopeKey);
 bool Governor_HasRecentHuman(const std::string& scopeKey);
-
-// --- chain depth ----------------------------------------------------------
-
-bool     Governor_ChainDepthAllowed(uint8_t depth);
-uint32_t Governor_ApplyChainDecay(uint32_t baseChancePct, uint8_t depth);
 
 // --- open conversations ---------------------------------------------------
 
@@ -102,7 +97,6 @@ struct GovernorStats
     uint32_t blockedCooldown;
     uint32_t blockedRate;
     uint32_t blockedRepetition;
-    uint32_t blockedChainDepth;
     uint32_t blockedNoAudience;
 };
 GovernorStats Governor_GetStats();

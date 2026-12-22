@@ -316,6 +316,25 @@ void Wire()
     OllamaBridge::Request woken = request;
     woken.input.wakeCondition = "arrived";
     Check(!OllamaBridge::Build(settings, woken, {1000000, 10000}, body), "wire: a cause on a wake is refused");
+    // LC29c: another bot's line: its text, the bot in place of a speakerGuid, speech only
+    OllamaBridge::Request bots = request;
+    bots.input.cause.clear();
+    bots.input.text = "Fine weather for it.";
+    bots.input.speakerBot = "Bertram";
+    built = OllamaBridge::Build(settings, bots, {1000000, 10000}, body);
+    Check(built &&
+              nlohmann::json::parse(body)["input"]["speakerBot"] ==
+                  nlohmann::json({{"guid", "2"}, {"name", "Bertram"}}) &&
+              !nlohmann::json::parse(body)["input"].contains("speakerGuid") &&
+              nlohmann::json::parse(body)["input"].value("text", "") == bots.input.text &&
+              nlohmann::json::parse(body)["input"].value("speechOnly", false),
+          "wire: a bot's line names the bot, speech only");
+    OllamaBridge::Request acting = bots;
+    acting.input.speechOnly = false;
+    Check(!OllamaBridge::Build(settings, acting, {1000000, 10000}, body), "wire: a bot's line that may act is refused");
+    acting = bots;
+    acting.input.wakeCondition = "arrived";
+    Check(!OllamaBridge::Build(settings, acting, {1000000, 10000}, body), "wire: a bot's line on a wake is refused");
     OllamaBridge::Request line = request;
     line.input.cause.clear();
     line.input.speechOnly = false;
