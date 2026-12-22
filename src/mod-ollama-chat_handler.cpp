@@ -906,21 +906,10 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         if (!bot)
             continue;
 
-        // Everything below runs on the world thread: prompt building reads
-        // live world state, and the governor decides before we spend an LLM
-        // call rather than after.
-        // A line aimed at this bot is owed an answer, so it skips the pacing
-        // cooldowns. The global messages-per-minute ceiling still applies.
+        // Everything below runs on the world thread: prompt building reads live world state. The line has a cause, so
+        // it is not paced; BridgeOpen asks the server-wide ceiling before the model (GR28a).
         const bool directAddress =
             OllamaIsDirectAddress(bot, player, sourceLocal, trimmedMsg, senderIsBot, scopeKey);
-
-        if (!Governor_CanSend(bot->GetGUID(), scopeKey, directAddress))
-        {
-            if (g_DebugEnabled)
-                LOG_INFO("module.ollamachat",
-                         "[Ollama Chat] Bot {} skipped: cooldown or rate limit.", bot->GetName());
-            continue;
-        }
 
         BridgeSubmit(bot, player, sourceLocal, msg, directAddress, scopeKey);
     }

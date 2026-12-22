@@ -50,13 +50,9 @@ All commands need `SEC_ADMINISTRATOR` and also work from the console without the
 
 ## Conversation Control
 
-Bot chat can run away in several ways, so there are independent brakes, configured in the `CONVERSATION GOVERNOR`
-section of the config file:
-
-| Brake | What it stops |
-|---|---|
-| **Cooldowns and rate limits** | One bot, or one crowd, dominating a channel. Per bot, per channel and server-wide. |
-| **Repetition scoring** | The same line twice, and the same *opening phrase* twice, scored against the bot's own recent lines and the channel's recent traffic. |
+Every bridge line has a cause the game accepted (a player's line, a fired watch, a starter), and each cause has its
+own limit where it arises, so a line is not paced or scored for repetition at delivery. One ceiling stays,
+`OllamaChat.RateLimit.GlobalPerMinute`: requests a minute over the whole server, asked once before the model.
 
 Only a real player's line in say, yell, party or a whisper opens a bridge request. The bot-to-bot brakes (the
 audience rule `OllamaChat.BotConversation.RequireRecentHuman`, the chain depth `MaxChainDepth` and `ChanceDecayPct`)
