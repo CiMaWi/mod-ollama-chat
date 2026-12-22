@@ -4,7 +4,6 @@
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_bridge_listener.h"
 #include "mod-ollama-chat_dispatch.h"
-#include "mod-ollama-chat_roleplay.h"
 
 // --------------------------------------------
 // Distance/Range Configuration
@@ -45,11 +44,6 @@ uint32_t g_DispatchWorkerThreads  = 4;
 uint32_t g_MaxQueueDepth          = 64;
 
 // --------------------------------------------
-// Response post-processing
-// --------------------------------------------
-uint32_t g_MaxReplyLength                = 240;
-
-// --------------------------------------------
 // Conversation governor
 // --------------------------------------------
 uint8_t  g_MaxChainDepth                 = 3;
@@ -72,11 +66,7 @@ uint32_t g_OpenerHistorySize             = 8;
 // --------------------------------------------
 // Roleplay mode
 // --------------------------------------------
-bool        g_RoleplayEnable               = false;
-uint8_t     g_RoleplayStrictness           = 1;
-bool        g_RoleplayUseRaceVoice         = true;
-bool        g_RoleplayUseClassVoice        = true;
-bool        g_RoleplayFactionAttitude      = true;
+bool        g_RoleplayEnable                = false;
 bool        g_RoleplayCrossFactionGibberish = true;
 
 // --------------------------------------------
@@ -128,9 +118,6 @@ void LoadOllamaChatConfig()
     g_DispatchWorkerThreads = sConfigMgr->GetOption<uint32_t>("OllamaChat.WorkerThreads", 4);
     g_MaxQueueDepth                   = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxQueueDepth", 64);
 
-    // --- Response pipeline ----------------------------------------------
-    g_MaxReplyLength                  = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxReplyLength", 240);
-
     // --- Conversation governor -------------------------------------------
     g_MaxChainDepth                   = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.MaxChainDepth", 3));
     g_ChainChanceDecayPct             = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.ChanceDecayPct", 50);
@@ -151,10 +138,6 @@ void LoadOllamaChatConfig()
 
     // --- Roleplay --------------------------------------------------------
     g_RoleplayEnable                  = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.Enable", false);
-    g_RoleplayStrictness              = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.Roleplay.Strictness", 1));
-    g_RoleplayUseRaceVoice            = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.UseRaceVoice", true);
-    g_RoleplayUseClassVoice           = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.UseClassVoice", true);
-    g_RoleplayFactionAttitude         = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.FactionAttitude", true);
     g_RoleplayCrossFactionGibberish   = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.CrossFactionGibberish", true);
 
     // Typing Simulation
@@ -191,7 +174,6 @@ OllamaChatConfigWorldScript::OllamaChatConfigWorldScript() : WorldScript("Ollama
 void OllamaChatConfigWorldScript::OnStartup()
 {
     LoadOllamaChatConfig();
-    Roleplay_Load();
 }
 
 void OllamaChatConfigWorldScript::OnShutdown()

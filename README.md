@@ -23,7 +23,6 @@ reference only.
   starts no workers and generates nothing. The wire format is `docs/bridge-channel-v1.md`.
 - **Replies to people.** When a player speaks in say, yell, party or a whisper, eligible bots may answer (say and yell
   only when a bot is addressed); the reply chances, distances and the conversation governor decide who and how often.
-- **Roleplay voice.** Race and class voices and faction attitude shape the bridge's voice instruction.
 
 ## Installation
 
@@ -41,7 +40,7 @@ Every option is documented in `conf/mod_ollama_chat.conf.dist`, which is the mod
 
 All commands need `SEC_ADMINISTRATOR` and also work from the console without the leading dot.
 
-- `.ollama reload`: reloads the module's configuration (and the roleplay voices) without a restart.
+- `.ollama reload`: reloads the module's configuration without a restart.
 - `.ollama status`: whether the bridge is configured or idle, dispatcher queue depth and workers, delivery and drop
   counters, governor state (including why replies were suppressed), and the last error. Run this first when bots go
   quiet.
@@ -59,10 +58,8 @@ stay in the governor for a later bot-to-bot step; no path reaches them now.
 
 ## Roleplay Mode
 
-Off by default (`OllamaChat.Roleplay.Enable`). Gives each race a speech register and each class a worldview, as part
-of the bridge's voice instruction. `OllamaChat.Roleplay.Strictness` sets how strictly the instruction keeps a bot in
-character. `OllamaChat.Roleplay.CrossFactionGibberish` stops say/yell replies across factions. Voices can be
-overridden per server in the `mod_ollama_chat_voice` table.
+Off by default (`OllamaChat.Roleplay.Enable`). `OllamaChat.Roleplay.CrossFactionGibberish` stops say/yell replies across
+factions. How a bot speaks (race, class, attitude) is the bridge's part, not the module's.
 
 ## Threading Model
 
@@ -87,8 +84,8 @@ Cause turns need the bridge's API engine (the subscription engine refuses them).
 
 The direct path's tables (`mod_ollama_chat_personality`, `mod_ollama_chat_personality_templates`,
 `mod_ollama_chat_history`, `mod_ollama_chat_bot_player_sentiments`, `mod_ollama_chat_memories`,
-`mod_ollama_chat_relationships`) keep their SQL files and rows, but nothing reads or writes them any more.
-`mod_ollama_chat_voice` (roleplay voices) is still read at startup. The persona card table is dropped by
+`mod_ollama_chat_relationships`) and the roleplay voices' `mod_ollama_chat_voice` keep their SQL files and rows, but
+nothing reads or writes them any more. The persona card table is dropped by
 `data/sql/characters/updates/2026_11_18_drop_persona_cards.sql`.
 
 ## License

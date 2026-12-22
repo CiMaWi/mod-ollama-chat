@@ -35,7 +35,6 @@
 #include "mod-ollama-chat_bridge_adapter.h"
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_config.h"
-#include "mod-ollama-chat-utilities.h"
 #include "mod-ollama-chat_dispatch.h"
 #include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_response.h"

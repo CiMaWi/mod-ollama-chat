@@ -236,17 +236,6 @@ OllamaChat.TypingSimulationMaxDelay = 8000
 
 ###############################################################################
 #
-#   OLLAMA CHAT - RESPONSE CLEANUP
-#
-###############################################################################
-
-#    OllamaChat.MaxReplyLength
-#        Not applied to bridge replies: they are never cut, but split into at most two chat messages.
-#        Default: 240
-OllamaChat.MaxReplyLength = 240
-
-###############################################################################
-#
 #   OLLAMA CHAT - CONVERSATION GOVERNOR
 #
 #   Four independent brakes, because bot chat runs away in four different ways.
@@ -378,7 +367,8 @@ OllamaChat.Repetition.OpenerHistorySize = 8
 #
 #   OLLAMA CHAT - ROLEPLAY MODE
 #
-#   Race and class as a VOICE rather than as a stat line. Off by default.
+#   What keeps a bot inside the game's world. Off by default. How a bot speaks
+#   is the bridge's part.
 #
 ###############################################################################
 
@@ -386,36 +376,6 @@ OllamaChat.Repetition.OpenerHistorySize = 8
 #        Master switch for roleplay mode.
 #        Default: 0
 OllamaChat.Roleplay.Enable = 0
-
-#    OllamaChat.Roleplay.Strictness
-#        How strictly the bridge's voice instruction keeps a bot in character.
-#        0 = Flavour only. Race and class voices colour the voice instruction;
-#            nothing else changes.
-#        1 = In character. The instruction forbids talk of servers, specs or numbers.
-#        2 = As 1, and injuries, distances and dangers are to be described in
-#            words, never as figures.
-#        3 = In world. The instruction is worded without naming the things it
-#            forbids (a small model tends to talk about whatever a prompt names).
-#        Default: 1
-OllamaChat.Roleplay.Strictness = 1
-
-#    OllamaChat.Roleplay.UseRaceVoice
-#        Give each race a speech register and cultural touchstones -- a Tauren
-#        speaks of the Earthmother and the balance, a Forsaken is dry and calls
-#        the living "breathers", a Gnome is fast and technical.
-#        Default: 1
-OllamaChat.Roleplay.UseRaceVoice = 1
-
-#    OllamaChat.Roleplay.UseClassVoice
-#        Give each class a worldview -- what that character NOTICES. A priest
-#        sees wounds, a hunter reads tracks and terrain, a rogue counts exits.
-#        Default: 1
-OllamaChat.Roleplay.UseClassVoice = 1
-
-#    OllamaChat.Roleplay.FactionAttitude
-#        Bots speak as loyal to their own faction and wary of the other.
-#        Default: 1
-OllamaChat.Roleplay.FactionAttitude = 1
 
 #    OllamaChat.Roleplay.CrossFactionGibberish
 #        Do not generate say/yell replies across factions. The client renders

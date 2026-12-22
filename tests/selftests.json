@@ -290,16 +290,6 @@
             "success": "\\d+ reply split checks passed"
         },
         {
-            "file": "trait-words-selftest.cpp",
-            "includes": [
-                "src",
-                "../mod-playerbots/src/Bot",
-                "deps",
-                "{playerbots}/src/Ai/World/Rpg"
-            ],
-            "success": "PASS: \\d+ checks passed"
-        },
-        {
             "file": "client-text-selftest.cpp",
             "includes": [
                 "src",

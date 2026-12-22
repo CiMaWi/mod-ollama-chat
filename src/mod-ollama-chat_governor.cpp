@@ -1,6 +1,5 @@
 #include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_config.h"
-#include "mod-ollama-chat-utilities.h"
 
 #include <algorithm>
 #include <cctype>

@@ -53,11 +53,6 @@ extern uint32_t g_DispatchWorkerThreads;
 extern uint32_t g_MaxQueueDepth;
 
 // --------------------------------------------
-// Response post-processing
-// --------------------------------------------
-extern uint32_t g_MaxReplyLength;
-
-// --------------------------------------------
 // Conversation governor
 // --------------------------------------------
 extern uint8_t  g_MaxChainDepth;
@@ -88,10 +83,6 @@ extern uint32_t g_OpenerHistorySize;
 // Roleplay mode
 // --------------------------------------------
 extern bool        g_RoleplayEnable;
-extern uint8_t     g_RoleplayStrictness;
-extern bool        g_RoleplayUseRaceVoice;
-extern bool        g_RoleplayUseClassVoice;
-extern bool        g_RoleplayFactionAttitude;
 extern bool        g_RoleplayCrossFactionGibberish;
 
 // --------------------------------------------

@@ -2,7 +2,6 @@
 #define MOD_OLLAMA_CHAT_WORLD_H
 
 #include <cstdint>
-#include <string>
 #include <unordered_set>
 #include <vector>
 
@@ -13,14 +12,13 @@ class Player;
 // One pass over the online player list, reused for the whole of a message or
 // a chatter tick.
 //
-// The module repeatedly asked the same three questions -- "is a real player
-// near this bot", "does this bot's guild have a real player online", "is a
-// real player in this bot's zone and faction" -- and each one walked
+// The module repeatedly asked the same questions -- "is a real player near
+// this bot", "does this bot's guild have a real player online" -- and each walked
 // ObjectAccessor::GetPlayers() from scratch. Asked once per candidate bot,
 // inside a loop that was itself over every online player, that is quadratic in
 // online characters on every single chat message.
 //
-// Build one of these once, then answer all three in O(real players), which on
+// Build one of these once, then answer them in O(real players), which on
 // a bot-heavy realm is a very small number.
 //
 // WORLD THREAD ONLY, and do not hold one across ticks: the Player pointers are
@@ -51,17 +49,6 @@ inline bool OllamaIsRealPlayer(Player* player)
     return player && !OllamaIsBotPlayer(player);
 }
 
-// The continent a bot would actually name, for prompt use.
-//
-// Map::GetMapName() answers with the map's own name, and the Burning Crusade
-// starting zones share map 530 with Outland in the game data -- so a Blood Elf
-// standing in Ghostlands is told they are in Outland. The model notices: one
-// reply was spent reasoning about the contradiction instead of answering it.
-//
-// Everything else GetMapName() returns is already right, instances included,
-// so this only rewrites the handful of zones that are wrong.
-std::string OllamaContinentName(Player* player);
-
 // True when this player's party or raid contains at least one human. A group
 // of nothing but bots is not an audience.
 //
@@ -86,11 +73,6 @@ struct OllamaWorldSnapshot
 
     // True when a real player is within `distance` of `who`, on the same map.
     bool RealPlayerWithin(Player* who, float distance) const;
-
-    // True when a real player shares this bot's zone and faction. This is a
-    // cheap PRE-FILTER, not an audience test: being in the zone does not mean
-    // being in the channel. Use RealPlayerInChannel for the real answer.
-    bool RealPlayerInZoneAndFaction(Player* who) const;
 
     // The actual audience tests. Nothing may be sent to the LLM for a
     // destination unless one of these says a human would see it -- an answer

@@ -173,7 +173,6 @@ uint32_t g_TypingSimulationDelayPerChar = 10;
 uint32_t g_TypingSimulationMaxDelay = 1000;
 uint32_t g_MaxQueueDepth = 64;
 uint32_t g_DispatchWorkerThreads = 1;
-uint32_t g_MaxReplyLength = 240;  // The legacy clamp; the bridge path never passes it.
 bool g_Enable = true;
 bool g_DisableForSayYell = false;
 bool g_DisableForParty = false;
@@ -566,7 +565,7 @@ void SplitTests()
             Reset();
             auto done = Generate(first + " " + second, route.source, route.target);
             uint64_t const splits = g_bridgeSplit;
-            Check(g_MaxReplyLength == 240 && PrepareBridge(done) && done.text == first && done.secondText == expected,
+            Check(PrepareBridge(done) && done.text == first && done.secondText == expected,
                   label + ": prepared as two messages, uncut");
             nested = &done;
             DeliverBridge(done, World());

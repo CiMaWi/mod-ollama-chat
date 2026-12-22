@@ -5,7 +5,6 @@
 #include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_reply_split.h"
 #include "mod-ollama-chat_response.h"
-#include "mod-ollama-chat-utilities.h"
 #include "mod-ollama-chat_world.h"
 
 #include "CellImpl.h"
@@ -95,7 +94,6 @@ OllamaBridge::WorldChannel g_bridgeChannel(g_bridgeWorld,
     std::atomic<uint64_t> g_totalSubmitted{ 0 };
     std::atomic<uint64_t> g_totalDelivered{ 0 };
     std::atomic<uint64_t> g_droppedQueueFull{ 0 };
-    std::atomic<uint64_t> g_droppedEmpty{ 0 };
     std::atomic<uint64_t> g_totalFailed{ 0 };
 
     std::mutex  g_errorMutex;
@@ -836,7 +834,6 @@ OllamaDispatchStats OllamaDispatch_GetStats()
     stats.totalSubmitted        = g_totalSubmitted.load();
     stats.totalDelivered        = g_totalDelivered.load();
     stats.totalDroppedQueueFull = g_droppedQueueFull.load();
-    stats.totalDroppedEmpty     = g_droppedEmpty.load();
     stats.totalFailed           = g_totalFailed.load();
 
     return stats;

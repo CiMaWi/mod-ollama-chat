@@ -271,7 +271,6 @@ uint32_t g_TypingSimulationMaxDelay = 1000;
 uint32_t g_MaxQueueDepth = 64;
 uint32_t g_GlobalMessagesPerMinute = 40;
 uint32_t g_DispatchWorkerThreads = 1;
-uint32_t g_MaxReplyLength = 240;  // The legacy clamp; the bridge path never passes it.
 bool g_Enable = true;
 bool g_EnableWhisperReplies = true;
 uint32_t g_StarterTurns = 2;
@@ -1668,7 +1667,7 @@ void SplitTests()
     g_TypingSimulationMaxDelay = 0;
     uint64_t const splits = g_bridgeSplit, refusals = g_bridgeRefusedLong;
     auto const before = std::chrono::steady_clock::now();
-    Check(PrepareBridge(done) && done.text == first && done.secondText == second && g_MaxReplyLength == 240,
+    Check(PrepareBridge(done) && done.text == first && done.secondText == second,
           "LC10: the bridge path is not clamped; the reply is split at its sentence end");
     Check(done.deliverAt >= before + std::chrono::milliseconds(100 + reply.size()),
           "LC10: the typing delay covers the whole reply");

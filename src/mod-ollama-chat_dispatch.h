@@ -153,7 +153,6 @@ struct OllamaDispatchStats
     uint64_t totalSubmitted;
     uint64_t totalDelivered;
     uint64_t totalDroppedQueueFull;
-    uint64_t totalDroppedEmpty;
     uint64_t totalFailed;
     std::string lastError;
 };
