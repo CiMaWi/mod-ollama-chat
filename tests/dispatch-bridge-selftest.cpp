@@ -302,7 +302,7 @@ OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const& settings, Ollama
         throw std::runtime_error("synthetic failure");
     return apiResult;
 }
-bool OllamaIsBotPlayer(Player* player) { return !player->human; }
+bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }

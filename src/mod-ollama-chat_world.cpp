@@ -6,28 +6,9 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 
-#include "WorldSession.h"
-
 #include "PlayerbotAI.h"
-#include "PlayerbotMgr.h"
-#include "TestPlayer.h"
 
-bool OllamaIsBotPlayer(Player* player)
-{
-    if (!player)
-        return false;
-
-    // Correct from session construction, unlike the AI lookup below. mod-playerbots' headless test player stands
-    // in for a real player's client, so it is judged like one.
-    if (WorldSession* session = player->GetSession())
-    {
-        if (session->IsHeadless() && !TestPlayerMgr::Instance().IsTestPlayer(player))
-            return true;
-    }
-
-    PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(player);
-    return ai && ai->IsBotAI();
-}
+bool OllamaIsRealPlayer(Player* player) { return IsPersonPlayer(player); }
 
 void OllamaWorldSnapshot::Build()
 {
@@ -43,7 +24,7 @@ void OllamaWorldSnapshot::Build()
         if (!player || !player->IsInWorld())
             continue;
 
-        if (OllamaIsBotPlayer(player))
+        if (!OllamaIsRealPlayer(player))
             continue;
 
         realPlayers.push_back(player);

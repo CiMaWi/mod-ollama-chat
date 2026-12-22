@@ -24,30 +24,10 @@ class Player;
 // WORLD THREAD ONLY, and do not hold one across ticks: the Player pointers are
 // only guaranteed valid for the tick that built it.
 // --------------------------------------------------------------------------
-// Authoritative "is this a bot" test.
-//
-// PlayerbotsMgr::GetPlayerbotAI() only answers correctly once the AI has been
-// attached, and for a freshly logged-in bot that happens inside mod-playerbots'
-// own PLAYERHOOK_ON_LOGIN handler. Script hook order between modules is not
-// defined, so during login a bot can read as a real player.
-//
-// That is not theoretical: it is why an all-bot realm generated guild login
-// chatter for an audience of nobody. The bot's own login satisfied the
-// "is a real player online in this guild" gate, the module spent an LLM round
-// trip on a reply, and by the time it was delivered the AI had attached and
-// the same check correctly said there was no one to talk to.
-//
-// WorldSession::IsHeadless() is fixed in the session constructor (bot sessions
-// have no socket), so it is correct from the first moment the Player exists.
-// mod-playerbots' own login hook uses it for exactly this reason. The one headless
-// exception is mod-playerbots' test player, a stand-in for a real player's client.
-// The AI lookup is kept as a fallback so a bot driven by some other mechanism still reads as a bot.
-bool OllamaIsBotPlayer(Player* player);
-
-inline bool OllamaIsRealPlayer(Player* player)
-{
-    return player && !OllamaIsBotPlayer(player);
-}
+// Whether a person plays this character: mod-playerbots' one answer (IsPersonPlayer, PlayerbotAI.h). A client's player,
+// a selfbot included, or the headless test player; never a bot, also not one that is still logging in and has no AI
+// yet. False for nullptr.
+bool OllamaIsRealPlayer(Player* player);
 
 // True when this player's party or raid contains at least one human. A group
 // of nothing but bots is not an audience.
