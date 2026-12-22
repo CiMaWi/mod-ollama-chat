@@ -76,7 +76,8 @@ struct OllamaChatRequest
 };
 
 // World-only adapter. Null by default: b2a cannot produce effects until b2b supplies real game validation.
-// Called afresh before cleanup and each effect; must not cache game pointers or accept wire-authored authority.
+// Called afresh when a request is registered, when its reply is prepared and when it is due (CN4b); must not cache game
+// pointers or accept wire-authored authority.
 using OllamaBridgeObserver = bool (*)(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard&);
 void OllamaDispatch_SetBridgeObserver(OllamaBridgeObserver observer);
 bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldScope const& scope,
@@ -93,6 +94,7 @@ void OllamaChat_BridgeInstallAbilities();
 OllamaBridge::CommandExecutor& OllamaChat_BridgeCommandExecutor();
 void OllamaChat_BridgeRefresh();
 void OllamaChat_BridgeReset();
+// Right after a reply was delivered, in the same call: the binding the due capture refreshed takes the exchange.
 void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::string const& reply);
 // J6e-c, world thread (post-map-join scan): opens the wake generation of a fired watch through BridgeSubmit on a fresh
 // capture with the stored bot, partner and source; false when none opened (capture failed, context changed, refused).

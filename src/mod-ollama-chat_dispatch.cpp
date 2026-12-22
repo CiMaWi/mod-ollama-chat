@@ -193,6 +193,9 @@ void RunBridgeTask(Task& task)
 
     // --- delivery (world thread only) -------------------------------------
 
+// One fresh capture of the reply's conversation against the one it was asked in: who hears, sees and commands the bot
+// now. A reply is captured twice (CN4b): when it is prepared and when it is due. Between a capture and the effects it
+// allows only plain code of the same world tick runs.
 bool BridgeCurrent(Completion const& c)
 {
     OllamaBridge::DispatchGuard current;
@@ -217,15 +220,12 @@ bool PrepareBridge(Completion& c)
         c.bridgeOutcome = WorldOutcome::Empty;
     if (c.bridgeOutcome == WorldOutcome::Success)
     {
-        // The text step stays on the world thread, after fresh authority/perception checks. LC10: no clamp; a bridge
-        // reply is never cut (LC.11), only split below.
+        // LC10: no clamp; a bridge reply is never cut (LC.11), only split below.
         c.text = ClientText(c.text);
         if (c.text.empty())
             c.bridgeOutcome = WorldOutcome::Empty;
         else
         {
-            if (!BridgeCurrent(c))
-                return false;
             // Bot speech is never a playerbots command line, whoever hears it ("# Plan" -> "Plan").
             PlayerbotBridge::NeutralizeCommandIndicator(c.text);
             // LC10: over one chat line, two messages split at a sentence end; a reply that needs three, or has no
@@ -246,7 +246,7 @@ bool PrepareBridge(Completion& c)
     }
     auto const action = DispatchTerminal(c.bridgeOutcome, c.request.directAddress);
     bool const silent = c.bridgeOutcome == WorldOutcome::Silent;  // No line, yet completed and delivered.
-    if ((action == TerminalAction::Silence && !silent) || !BridgeCurrent(c) ||
+    if ((action == TerminalAction::Silence && !silent) ||
         !g_bridgeWorld.Complete(c.request.bridgeTicket, c.bridgeOutcome, Now()))
         return false;
     if (action == TerminalAction::Outage)
@@ -390,32 +390,36 @@ bool PrepareBridge(Completion& c)
         if (!bot || !bot->IsInWorld())
             return;
         PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
-        if (!botAI || !BridgeCurrent(c))
+        if (!botAI)
             return;
         // LC10: a reply in two messages is still one reply: the one-exchange memory sees what the bot said, both parts
         // joined by a space.
         std::string said = c.secondText.empty() ? c.text : c.text + ' ' + c.secondText;
         Channel* channel = nullptr;
-        if (!BridgeCurrent(c) || !RouteMessage(bot, botAI, c, c.text, world, channel))
-            return;
-        if (!BridgeCurrent(c))
+        if (!RouteMessage(bot, botAI, c, c.text, world, channel))
             return;
         if (!c.secondText.empty())
         {
-            // Only after the first message went out on a route that is still current; once (DeliverBridge's claim).
+            // Only after the first message went out; once (DeliverBridge's claim).
             if (RouteMessage(bot, botAI, c, c.secondText, world, channel))
                 ++g_bridgeSplit;
             else
                 said = c.text;
         }
         ++g_totalDelivered;
-        if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Success && BridgeCurrent(c))
+        if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Success)
             OllamaChat_BridgeRemember(c.request.bridgeTicket, said);
     }
 
     void DeliverBridge(Completion const& c, OllamaWorldSnapshot const& world)
     {
-        if (!BridgeCurrent(c) || !g_bridgeWorld.Consume(c.request.bridgeTicket, OllamaBridge::Now()))
+        // The due capture: a conversation that changed since the reply was prepared ends the request without a line.
+        if (!BridgeCurrent(c))
+        {
+            g_bridgeWorld.Cancel(c.request.bridgeTicket);
+            return;
+        }
+        if (!g_bridgeWorld.Consume(c.request.bridgeTicket, OllamaBridge::Now()))
             return;
         // Keep policy authorization live through every effect, then dispose the one-shot claim on every exit.
         struct TerminalRelease
@@ -621,12 +625,9 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
     Completion pending;
     pending.request = std::move(request);
     pending.bridgeSlot = std::move(slot);
-    if (!BridgeCurrent(pending))
-    {
-        g_bridgeWorld.Cancel(ticket);
-        return false;
-    }
-    if (!g_bridgeChannel.Register(ticket, pending.request.bridgeGuard))
+    // Register captures the conversation afresh and refuses one that differs from the guard.
+    if (ticket.generation != g_bridgeGeneration.load() ||
+        !g_bridgeChannel.Register(ticket, pending.request.bridgeGuard))
     {
         g_bridgeWorld.Cancel(ticket);
         return false;
@@ -788,11 +789,6 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
         try
         {
             if (!c.bridgePrepared && !PrepareBridge(c))
-            {
-                g_bridgeWorld.Cancel(c.request.bridgeTicket);
-                continue;
-            }
-            if (!BridgeCurrent(c))
             {
                 g_bridgeWorld.Cancel(c.request.bridgeTicket);
                 continue;
