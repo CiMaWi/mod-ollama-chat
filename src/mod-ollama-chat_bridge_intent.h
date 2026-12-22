@@ -3,7 +3,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -15,25 +14,6 @@ namespace OllamaBridge
 // WT18b: a place the planner knows by name (go_to, meet_at); the channel checked it is text, not blank.
 constexpr std::size_t ChannelMaxPlaceName = 64;
 
-// LC3: one step of a stepped command, its parameters by the catalogue's names. The act is a row of the installed
-// catalogue; a unit and a quest come as an id or a name (exactly one when the act takes it), a place as given, a
-// choice as its index among the act's choices. playerbots checks the rest.
-// LCB2: intent is the act's playerbots Intent value, its row's code in the installed index.
-struct ChannelStep
-{
-    PlayerbotBridge::Intent intent = PlayerbotBridge::Intent::Stay;
-    uint64_t targetGuid = 0;
-    std::string targetName;
-    uint32_t questId = 0;
-    std::string questName;
-    std::string place;              // go_to, meet_at: a place's name, "x,y,z,map" or "you", as given
-    std::optional<uint8_t> icon;    // mark
-    std::optional<uint8_t> shape;   // formation
-    std::string itemName;           // LC16c: an item, by name
-    std::string spellName;          // a spell, by name
-    std::optional<uint8_t> choice;  // a choice other than an icon or a shape, as its index
-    uint32_t count = 0;             // 1..ChannelMaxCount; 0 = the act takes none
-};
 constexpr uint32_t ChannelMaxCount = 1000;  // playerbots' and the hub's MAX_COUNT.
 
 struct ChannelCommand
@@ -41,7 +21,9 @@ struct ChannelCommand
     std::string commandId;
     uint64_t issuerGuid = 0;
     uint64_t botGuid = 0;
-    std::vector<ChannelStep> steps;  // LC3: 1..maxSteps steps, run as one order.
+    // LC3: 1..maxSteps steps, run as one order. The parser fills what the act takes: a unit and a quest by id or name
+    // (exactly one), a place as given; the executor adds the bot, partner and group. playerbots checks the rest.
+    std::vector<PlayerbotBridge::Order> steps;
 };
 
 // J5e: the module's own refusals, so the bot can turn one into its own in-world reply; a playerbots refusal keeps the

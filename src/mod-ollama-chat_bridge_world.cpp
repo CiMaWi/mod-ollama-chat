@@ -194,7 +194,7 @@ ChannelError WorldChannel::Receive(std::string_view route, std::string_view body
 
 ChannelError WorldChannel::Finish(ChannelEnvelope const& envelope, std::string const& commandId, ChannelOutcome outcome,
                                   WorldScope const& scope, Clock now, std::string& body, CommandRefusal refusal,
-                                  std::span<ChannelStep const> steps, std::span<ChannelStepResult const> ran)
+                                  std::span<PlayerbotBridge::Order const> steps, std::span<ChannelStepResult const> ran)
 {
     ++(outcome == ChannelOutcome::Applied  ? _stats.applied
        : outcome == ChannelOutcome::Failed ? _stats.failed

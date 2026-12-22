@@ -293,6 +293,7 @@ char const* CompletionWord(Completion) { return ""; }
 }  // namespace PlayerbotBridge
 
 using namespace OllamaBridge;
+using PlayerbotBridge::BotStateTopic;
 using Json = nlohmann::json;
 
 namespace

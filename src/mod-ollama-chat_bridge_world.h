@@ -297,7 +297,8 @@ private:
                        EffectPhase const* phase, std::string& body);
     ChannelError Finish(ChannelEnvelope const& envelope, std::string const& commandId, ChannelOutcome outcome,
                         WorldScope const& scope, Clock now, std::string& body,
-                        CommandRefusal refusal = CommandRefusal::None, std::span<ChannelStep const> steps = {},
+                        CommandRefusal refusal = CommandRefusal::None,
+                        std::span<PlayerbotBridge::Order const> steps = {},
                         std::span<ChannelStepResult const> ran = {});
     // LCB6b: the one check after the executor.
     bool ReceiptCurrent(WorldTicket const& ticket) const;

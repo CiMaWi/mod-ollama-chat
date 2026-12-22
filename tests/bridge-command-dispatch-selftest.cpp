@@ -296,14 +296,14 @@ void StepVerbs()
     Check(f.probe.calls == 1 && f.probe.grants == 1 && f.probe.mutations == 1, "one authorized attack");
     Check(f.probe.controller == 22 && f.probe.group == 33, "executor gets the captured route and guard");
     auto const* step = &f.probe.order->steps.front();
-    Check(f.probe.order->steps.size() == 1 && step->intent == Intent::Attack && step->targetGuid == 44,
+    Check(f.probe.order->steps.size() == 1 && step->Operation == Intent::Attack && step->Target == 44,
           "the attack's step and its target");
     Check(f.Result(receipt, "attack-1") == "applied", "attack receipt");
     f.Advance(CommandRate::IntervalMs);
     receipt = f.Send(f.Mark("mark-1"));
     step = &f.probe.order->steps.front();
-    Check(f.probe.calls == 2 && f.probe.mutations == 2 && step->intent == Intent::Mark && step->targetGuid == 44 &&
-              step->icon == 3,
+    Check(f.probe.calls == 2 && f.probe.mutations == 2 && step->Operation == Intent::Mark && step->Target == 44 &&
+              step->Icon == 3,
           "the mark's step, target and icon");
     Check(f.Result(receipt, "mark-1") == "applied", "mark receipt");
     unsigned calls = 2;
@@ -315,15 +315,15 @@ void StepVerbs()
         ++calls;
         step = &f.probe.order->steps.front();
         Check(f.probe.calls == calls && f.probe.grants == calls && f.probe.mutations == calls &&
-                  step->intent == typed && !step->targetGuid && step->targetName.empty(),
+                  step->Operation == typed && !step->Target && step->TargetName.empty(),
               "one authorized target-less one-shot order");
         Check(f.Result(receipt, act) == "applied", "one-shot receipt");
     }
     f.Advance(CommandRate::IntervalMs);
     receipt = f.Send(f.Command("meet-1", "meet_at", {{"place", "you"}}));
     step = &f.probe.order->steps.front();
-    Check(f.probe.calls == 5 && f.probe.grants == 5 && f.probe.mutations == 5 && step->intent == Intent::MeetAt &&
-              step->place == "you",
+    Check(f.probe.calls == 5 && f.probe.grants == 5 && f.probe.mutations == 5 && step->Operation == Intent::MeetAt &&
+              step->PlaceName == "you",
           "one authorized meet_at order with the place as given");
     Check(f.Result(receipt, "meet-1") == "applied", "meet_at receipt");
     auto const& stats = f.channel.Commands();
@@ -430,7 +430,7 @@ void ActMatrix()
         auto const& stats = f.channel.Commands();
         Check(f.probe.calls == 1 && f.probe.grants == 1 && f.probe.mutations == 1 && stats.attempts == 1 &&
                   stats.applied == 1 && !stats.refused &&
-                  f.probe.order->steps.front().intent == static_cast<Intent>(row.code),
+                  f.probe.order->steps.front().Operation == static_cast<Intent>(row.code),
               "a delivered act reaches the executor once with one authorized mutation, as its row's Intent");
         Check(f.Result(f.Send(f.Attack("after-delivered")), "after-delivered") == "rejected" && f.probe.calls == 1,
               "a delivered act spends the bot's rate interval");

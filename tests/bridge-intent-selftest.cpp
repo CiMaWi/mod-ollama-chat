@@ -208,7 +208,7 @@ void ActCodes()
         Check(static_cast<uint8_t>(found->second.first) == row.code, "the double's row code is its act's Intent");
         Fixture fixture;
         auto const command = fixture.Stage(Json::array({Step(row.name, found->second.second)}), row.name);
-        Check(command.steps.size() == 1 && command.steps.front().intent == found->second.first,
+        Check(command.steps.size() == 1 && command.steps.front().Operation == found->second.first,
               "a staged step carries its act's Intent");
         ++seen;
     }
@@ -218,9 +218,10 @@ void ActCodes()
         fixture.Stage(Json::array({Step("formation", {{"shape", "spread"}}),
                                    Step("mark", {{"targetGuid", "12"}, {"icon", "star"}}), Step("stay")}),
                       "three");
-    Check(command.steps.size() == 3 && command.steps[0].intent == Intent::Formation && command.steps[0].shape == 1 &&
-              command.steps[1].intent == Intent::Mark && command.steps[1].targetGuid == 12 &&
-              command.steps[1].icon == 0 && command.steps[2].intent == Intent::Stay,
+    Check(command.steps.size() == 3 && command.steps[0].Operation == Intent::Formation &&
+              command.steps[0].Shape == PlayerbotBridge::FormationShape::Spread &&
+              command.steps[1].Operation == Intent::Mark && command.steps[1].Target == 12 &&
+              command.steps[1].Icon == 0 && command.steps[2].Operation == Intent::Stay,
           "a three-step order keeps each step's act and parameters in order");
     Check(command.issuerGuid == Controller && command.botGuid == Bot && command.commandId == "three",
           "the order keeps its issuer, bot and id");

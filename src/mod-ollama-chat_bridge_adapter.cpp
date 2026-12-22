@@ -125,66 +125,15 @@ void BridgeFactsAndTraits(Player* bot, OllamaBridge::Context& input)
     }
 }
 
-static_assert(static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::Spells) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::Spells) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::Plan) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::Plan) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::Options) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::Options) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::Route) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::Route) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::QuestPlan) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::QuestPlan) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::Bags) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::Bags) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::Places) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::Places) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::History) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::History) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::Lately) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::Lately) &&
-              static_cast<uint8_t>(PlayerbotBridge::BotStateTopic::Known) ==
-                  static_cast<uint8_t>(OllamaBridge::StateTopic::Known) &&
-              OllamaBridge::StateTopicCount <= PlayerbotBridge::TopicRows().size());
-// LC16c: the fourteen topics above keep their values; a topic playerbots appends is answered in the lines form.
-
-// LC3: the channel takes a parameter's field as playerbots' value (an act's code is its Intent value); each pair
-// is one value.
-template <typename Pairs>
-constexpr bool BridgeValuesAgree(Pairs const& pairs)
-{
-    std::size_t index = 0;
-    for (auto const& [bot, wire] : pairs)
-    {
-        if (static_cast<std::size_t>(bot) != index || static_cast<std::size_t>(wire) != index)
-            return false;
-        ++index;
-    }
-    return true;
-}
-
-constexpr std::pair<PlayerbotBridge::OrderField, OllamaBridge::AbilityField> BridgeFieldPairs[] = {
-    {PlayerbotBridge::OrderField::Target, OllamaBridge::AbilityField::Target},
-    {PlayerbotBridge::OrderField::Icon, OllamaBridge::AbilityField::Icon},
-    {PlayerbotBridge::OrderField::PlaceName, OllamaBridge::AbilityField::PlaceName},
-    {PlayerbotBridge::OrderField::QuestId, OllamaBridge::AbilityField::QuestId},
-    {PlayerbotBridge::OrderField::Shape, OllamaBridge::AbilityField::Shape},
-    {PlayerbotBridge::OrderField::ItemName, OllamaBridge::AbilityField::ItemName},
-    {PlayerbotBridge::OrderField::SpellName, OllamaBridge::AbilityField::SpellName},
-    {PlayerbotBridge::OrderField::Choice, OllamaBridge::AbilityField::Choice},
-    {PlayerbotBridge::OrderField::Count, OllamaBridge::AbilityField::Count}};
-static_assert(BridgeValuesAgree(BridgeFieldPairs));
-
 // J5f-b: one topic of the bot's own state for a bot_state query, read by playerbots on world (WorldChannel::Update,
 // map threads idle) and copied as raw entries; the channel filters, bounds and names them. WT18b: place is the
 // topic's argument (route's place; LC16c: an open topic's name), a value from the staged query.
-bool BridgeBotStateTopic(uint64_t botGuid, OllamaBridge::StateTopic topic, std::string const& place,
+bool BridgeBotStateTopic(uint64_t botGuid, PlayerbotBridge::BotStateTopic topic, std::string const& place,
                          std::vector<OllamaBridge::StateEntry>& entries)
 {
     entries.clear();
     std::vector<PlayerbotBridge::BotStateItem> items;
-    if (!PlayerbotBridge::ReadBotStateTopic(ObjectGuid(botGuid), static_cast<PlayerbotBridge::BotStateTopic>(topic),
-                                            place, items))
+    if (!PlayerbotBridge::ReadBotStateTopic(ObjectGuid(botGuid), topic, place, items))
         return false;
     for (auto& item : items)
     {
@@ -192,11 +141,11 @@ bool BridgeBotStateTopic(uint64_t botGuid, OllamaBridge::StateTopic topic, std::
         // strategies still send a code only, so their fixed words follow it here.
         OllamaBridge::StateEntry entry{std::move(item.name), std::move(item.word), item.value, item.extra,
                                        std::move(item.text), std::move(item.side)};
-        if (topic == OllamaBridge::StateTopic::Inventory)
+        if (topic == PlayerbotBridge::BotStateTopic::Inventory)
             entry.kind = item.code ? "equipped" : "bag";
-        else if (topic == OllamaBridge::StateTopic::Quests)
+        else if (topic == PlayerbotBridge::BotStateTopic::Quests)
             entry.kind = item.code == 1 ? "complete" : item.code == 2 ? "failed" : "active";
-        else if (topic == OllamaBridge::StateTopic::Strategies)
+        else if (topic == PlayerbotBridge::BotStateTopic::Strategies)
             entry.kind = item.code ? "combat" : "non_combat";
         entries.push_back(std::move(entry));
     }
@@ -234,7 +183,7 @@ static OllamaBridge::AbilityIndex BridgeAbilityIndex()
         for (std::size_t param = 0; param < params.size(); ++param)
             row.params.push_back({data.Params[param].Name, PlayerbotBridge::KindWord(data.Params[param].Kind),
                                   data.Params[param].Sentence, data.Params[param].Choices,
-                                  static_cast<OllamaBridge::AbilityField>(params[param].Field)});
+                                  params[param].Field});
         for (PlayerbotBridge::RefusalData const& refusal : data.Refusals)
             row.refusals.push_back({refusal.Word, refusal.Sentence});
         row.effect = PlayerbotBridge::EffectWord;
@@ -387,8 +336,8 @@ public:
         return true;
     }
 
-    bool ReadTopic(OllamaBridge::WorldTicket const& ticket, OllamaBridge::StateTopic topic, std::string const& place,
-                   std::vector<OllamaBridge::StateEntry>& entries) override
+    bool ReadTopic(OllamaBridge::WorldTicket const& ticket, PlayerbotBridge::BotStateTopic topic,
+                   std::string const& place, std::vector<OllamaBridge::StateEntry>& entries) override
     {
         return BridgeBotStateTopic(ticket.scope.botGuid, topic, place, entries);
     }

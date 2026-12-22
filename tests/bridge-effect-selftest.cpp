@@ -170,6 +170,7 @@ bool PositionReachable(PostMapJoin const& phase, Order const& order)
 namespace
 {
 using namespace OllamaBridge;
+using PlayerbotBridge::Order;
 // The world phase of the running tick: only ::OllamaDispatch_Update (below) can build one.
 EffectPhase const* worldPhase = nullptr;
 unsigned checks = 0;
@@ -243,14 +244,14 @@ struct Env
 
 using PlayerbotBridge::Intent;
 
-ChannelStep Step(Intent intent)
+Order Step(Intent intent)
 {
-    ChannelStep step;
-    step.intent = intent;
+    Order step;
+    step.Operation = intent;
     return step;
 }
 
-ChannelCommand Steps(std::vector<ChannelStep> steps)
+ChannelCommand Steps(std::vector<Order> steps)
 {
     ChannelCommand command;
     command.commandId = "c1";
@@ -267,21 +268,21 @@ ChannelCommand ValidCmd(Intent intent)
     switch (intent)
     {
         case Intent::FocusHealing:
-            step.targetGuid = kTarget;
+            step.Target = kTarget;
             break;
         case Intent::Mark:
-            step.targetGuid = kTarget;
-            step.icon = 3;
+            step.Target = kTarget;
+            step.Icon = 3;
             break;
         case Intent::Formation:
-            step.shape = 0;
+            step.Shape = PlayerbotBridge::FormationShape::Close;
             break;
         case Intent::GoTo:
         case Intent::MeetAt:
-            step.place = "Goldshire";
+            step.PlaceName = "Goldshire";
             break;
         case Intent::Quest:
-            step.questId = 4242;
+            step.QuestId = 4242;
             break;
         default:
             break;
@@ -377,7 +378,7 @@ void LastingOrders()
     {
         Env env;
         auto line = Step(Intent::Formation);
-        line.shape = index;
+        line.Shape = static_cast<PlayerbotBridge::FormationShape>(index + 1);
         Check(env.Run(Steps({line})) == EffectResult::Applied && PlayerbotBridge::pb.steps[0].Shape == shapes[index],
               "each shape choice maps to its playerbots shape");
     }
@@ -448,14 +449,14 @@ void SteppedOrders()
     using PlayerbotBridge::Result;
     auto const& pb = PlayerbotBridge::pb;
     auto mark = Step(Intent::Mark);
-    mark.targetName = "Hogger";
-    mark.icon = 7;
+    mark.TargetName = "Hogger";
+    mark.Icon = 7;
     auto go = Step(Intent::GoTo);
-    go.place = "Goldshire";
+    go.PlaceName = "Goldshire";
     auto meet = Step(Intent::MeetAt);
-    meet.place = "you";
+    meet.PlaceName = "you";
     auto close = Step(Intent::Formation);
-    close.shape = 0;
+    close.Shape = PlayerbotBridge::FormationShape::Close;
     {
         // One order of all steps: one span Execute, one authorize; names and places go to playerbots' gate as given.
         Env env;
@@ -481,11 +482,11 @@ void SteppedOrders()
     {
         Env env;
         auto heal = Step(Intent::FocusHealing);
-        heal.targetGuid = kTarget;
+        heal.Target = kTarget;
         auto quest = Step(Intent::Quest);
-        quest.questName = "The Collector";
+        quest.QuestName = "The Collector";
         auto line = Step(Intent::Formation);
-        line.shape = 2;
+        line.Shape = PlayerbotBridge::FormationShape::Line;
         Check(env.Run(Steps({heal, quest, line})) == EffectResult::Applied && pb.steps.size() == 3 &&
                   pb.steps[0].Target == kTarget && pb.steps[0].TargetName.empty() &&
                   pb.steps[1].QuestName == "The Collector" && pb.steps[1].QuestId == 0 &&
@@ -495,7 +496,7 @@ void SteppedOrders()
     {
         Env env;
         auto quest = Step(Intent::Quest);
-        quest.questId = 4242;
+        quest.QuestId = 4242;
         Check(env.Run(Steps({quest, Step(Intent::Stay), close})) == EffectResult::Applied && pb.steps[0].QuestId == 4242 &&
                   pb.steps[0].QuestName.empty() &&
                   pb.steps[2].Shape == PlayerbotBridge::FormationShape::Close,
@@ -506,7 +507,7 @@ void SteppedOrders()
         Env env;
         PlayerbotBridge::pb.stepOutcomes = {{Result::Applied, Refusal::None}, {Result::Rejected, Refusal::UnknownName}};
         auto heal = Step(Intent::FocusHealing);
-        heal.targetName = "Brother Paxton";
+        heal.TargetName = "Brother Paxton";
         Check(env.Run(Steps({Step(Intent::Stay), Step(Intent::Follow), heal})) == EffectResult::Rejected &&
                   env.why == CommandRefusal::None && pb.steps.size() == 3,
               "a refused step ends the order");
@@ -582,10 +583,10 @@ void SteppedOrders()
         // LC16c: an open act: its Intent value and the four new fields go to playerbots as given.
         Env env;
         auto cast = Step(static_cast<Intent>(22));
-        cast.itemName = "Hearthstone";
-        cast.spellName = "Frost Nova";
-        cast.choice = 1;
-        cast.count = 1000;
+        cast.ItemName = "Hearthstone";
+        cast.SpellName = "Frost Nova";
+        cast.Choice = 1;
+        cast.Count = 1000;
         Check(env.Run(Steps({cast, mark})) == EffectResult::Applied && pb.steps.size() == 2 &&
                   static_cast<uint8_t>(pb.steps[0].Operation) == 22 && pb.steps[0].ItemName == "Hearthstone" &&
                   pb.steps[0].SpellName == "Frost Nova" && pb.steps[0].Choice == 1 && pb.steps[0].Count == 1000 &&
@@ -598,7 +599,7 @@ void SteppedOrders()
         // A refusal the module has no CommandRefusal for passes in playerbots' word and sentence.
         Env env;
         auto cast = Step(static_cast<Intent>(22));
-        cast.count = 3;
+        cast.Count = 3;
         PlayerbotBridge::pb.stepOutcomes = {{Result::Rejected, static_cast<Refusal>(200)}};
         Check(env.Run(Steps({cast})) == EffectResult::Rejected && env.ran.size() == 1 &&
                   env.ran[0].outcome == ChannelOutcome::Rejected && env.ran[0].reason == "pb_word" &&

@@ -71,7 +71,8 @@ LC3: the acts and the topic words are playerbots' (its catalogue rows and `Topic
 The game adapter hands them to the channel once, on the world thread at startup (`OllamaDispatch_Start` calls
 `OllamaChat_BridgeInstallAbilities`), as a plain-data `AbilityIndex`: the catalogue rows and the hash. The module
 keeps no word list of its own; a step's act is its row's code, playerbots' `Intent` value (LCB2).
-A new topic still needs its `StateTopic` value and entry shape here (playerbots' `.agents/docs/ai-engine.md`).
+A new topic needs no value here: it is playerbots' `BotStateTopic`, and one from `Needs` on is answered in the lines
+form (playerbots' `.agents/docs/ai-engine.md`).
 The install is fail-closed. An index whose row names, act codes or topic codes repeat, or whose names are not words,
 installs
 nothing, and the module then takes no command and no bot_state query; the log says `Bridge ability catalogue

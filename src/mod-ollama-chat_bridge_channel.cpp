@@ -67,12 +67,12 @@ uint8_t Choice(Json const& value, AbilityParam const& param)
 // title) or `nameId`, exactly one of the two; names and places have Place's text rules. LC16c: an item or a spell as
 // its name (Place's rules), a choice as one of its words, a count 1..ChannelMaxCount. A topic and an unknown word are
 // no act.
-std::vector<ChannelStep> Steps(Json const& value)
+std::vector<PlayerbotBridge::Order> Steps(Json const& value)
 {
     auto const& index = Installed().index;
     if (!value.is_array() || value.empty() || value.size() > index.maxSteps)
         throw std::runtime_error("invalid");
-    std::vector<ChannelStep> steps;
+    std::vector<PlayerbotBridge::Order> steps;
     for (auto const& entry : value)
     {
         if (!Exact(entry, {"act", "params"}) || !entry.at("params").is_object())
@@ -83,12 +83,12 @@ std::vector<ChannelStep> Steps(Json const& value)
         if (row == index.rows.end())
             throw std::runtime_error("invalid");
         auto const& params = entry.at("params");
-        ChannelStep step;
-        step.intent = static_cast<PlayerbotBridge::Intent>(row->code);
+        PlayerbotBridge::Order step;
+        step.Operation = static_cast<PlayerbotBridge::Intent>(row->code);
         for (auto const& param : row->params)
         {
-            std::string const id = param.field == AbilityField::Target    ? param.name + "Guid"
-                                   : param.field == AbilityField::QuestId ? param.name + "Id"
+            std::string const id = param.field == PlayerbotBridge::OrderField::Target    ? param.name + "Guid"
+                                   : param.field == PlayerbotBridge::OrderField::QuestId ? param.name + "Id"
                                                                           : std::string();
             bool const named = params.contains(param.name);
             if (named == (!id.empty() && params.contains(id)))
@@ -96,38 +96,38 @@ std::vector<ChannelStep> Steps(Json const& value)
             auto const& given = params.at(named ? param.name : id);
             switch (param.field)
             {
-                case AbilityField::Target:
+                case PlayerbotBridge::OrderField::Target:
                     if (named)
-                        step.targetName = Place(given);
+                        step.TargetName = Place(given);
                     else
-                        step.targetGuid = Guid(given);
+                        step.Target = Guid(given);
                     break;
-                case AbilityField::QuestId:
+                case PlayerbotBridge::OrderField::QuestId:
                     if (named)
-                        step.questName = Place(given);
-                    else if (!(step.questId = static_cast<uint32_t>(Integer(given, UINT32_MAX))))
+                        step.QuestName = Place(given);
+                    else if (!(step.QuestId = static_cast<uint32_t>(Integer(given, UINT32_MAX))))
                         throw std::runtime_error("invalid");
                     break;
-                case AbilityField::PlaceName:
-                    step.place = Place(given);
+                case PlayerbotBridge::OrderField::PlaceName:
+                    step.PlaceName = Place(given);
                     break;
-                case AbilityField::Icon:
-                    step.icon = Choice(given, param);
+                case PlayerbotBridge::OrderField::Icon:
+                    step.Icon = Choice(given, param);
                     break;
-                case AbilityField::Shape:
-                    step.shape = Choice(given, param);
+                case PlayerbotBridge::OrderField::Shape:
+                    step.Shape = static_cast<PlayerbotBridge::FormationShape>(Choice(given, param) + 1);
                     break;
-                case AbilityField::ItemName:
-                    step.itemName = Place(given);
+                case PlayerbotBridge::OrderField::ItemName:
+                    step.ItemName = Place(given);
                     break;
-                case AbilityField::SpellName:
-                    step.spellName = Place(given);
+                case PlayerbotBridge::OrderField::SpellName:
+                    step.SpellName = Place(given);
                     break;
-                case AbilityField::Choice:
-                    step.choice = Choice(given, param);
+                case PlayerbotBridge::OrderField::Choice:
+                    step.Choice = Choice(given, param);
                     break;
-                case AbilityField::Count:
-                    if (!(step.count = static_cast<uint32_t>(Integer(given, ChannelMaxCount))))
+                case PlayerbotBridge::OrderField::Count:
+                    if (!(step.Count = static_cast<uint32_t>(Integer(given, ChannelMaxCount))))
                         throw std::runtime_error("invalid");
                     break;
             }
@@ -292,7 +292,7 @@ bool StrategyAllowed(std::string const& name)
 }
 
 // LC3: the installed index's row of a topic; null for a topic it does not list.
-AbilityRow const* TopicRowOf(StateTopic topic)
+AbilityRow const* TopicRowOf(PlayerbotBridge::BotStateTopic topic)
 {
     for (auto const& row : Installed().index.rows)
         if (row.topic && row.code == static_cast<uint8_t>(topic))
@@ -308,19 +308,19 @@ bool Word(std::string const& name)
 }
 
 // LC3: any topic the installed catalogue lists. LC16c: one past the fourteen is answered in the lines form.
-bool ParseTopic(std::string const& name, StateTopic& topic)
+bool ParseTopic(std::string const& name, PlayerbotBridge::BotStateTopic& topic)
 {
     for (auto const& row : Installed().index.rows)
         if (row.topic && row.name == name)
         {
-            topic = static_cast<StateTopic>(row.code);
+            topic = static_cast<PlayerbotBridge::BotStateTopic>(row.code);
             return true;
         }
     return false;
 }
 
 // One entry with its topic's fixed keys, or false when the entry is unusable (dropped, never rejected whole).
-bool TopicEntry(StateTopic topic, StateEntry const& entry, Json& value)
+bool TopicEntry(PlayerbotBridge::BotStateTopic topic, StateEntry const& entry, Json& value)
 {
     auto const name = TopicText(entry.name, ChannelMaxTopicName);
     if (name.empty())
@@ -343,7 +343,7 @@ bool TopicEntry(StateTopic topic, StateEntry const& entry, Json& value)
     }
     switch (topic)
     {
-        case StateTopic::Inventory:
+        case PlayerbotBridge::BotStateTopic::Inventory:
         {
             static constexpr char const* qualities[] = {"poor", "common",    "uncommon", "rare",
                                                         "epic", "legendary", "artifact", "heirloom"};
@@ -355,7 +355,7 @@ bool TopicEntry(StateTopic topic, StateEntry const& entry, Json& value)
                      {"count", std::clamp<int64_t>(entry.second, 1, 1000)}};
             return true;
         }
-        case StateTopic::Quests:
+        case PlayerbotBridge::BotStateTopic::Quests:
         {
             if (entry.kind != "active" && entry.kind != "complete" && entry.kind != "failed")
                 return false;
@@ -366,25 +366,26 @@ bool TopicEntry(StateTopic topic, StateEntry const& entry, Json& value)
                      {"needed", needed}};
             return true;
         }
-        case StateTopic::Cooldowns:
+        case PlayerbotBridge::BotStateTopic::Cooldowns:
             if (entry.first <= 0)
                 return false;
             value = {{"name", name}, {"seconds", std::min<int64_t>(entry.first, 604800)}};
             return true;
-        case StateTopic::Strategies:
+        case PlayerbotBridge::BotStateTopic::Strategies:
             if (!StrategyAllowed(entry.name) || (entry.kind != "combat" && entry.kind != "non_combat"))
                 return false;
             value = {{"name", entry.name}, {"kind", entry.kind}};
             return true;
-        case StateTopic::Spells:
+        case PlayerbotBridge::BotStateTopic::Spells:
             value = {{"name", name}, {"rank", std::clamp<int64_t>(entry.first, 0, 99)}};
             return true;
-        case StateTopic::Plan:  // WT18b: one shape for the planner's topics; the row word says what a row is.
-        case StateTopic::Options:
-        case StateTopic::Route:
-        case StateTopic::QuestPlan:
-        case StateTopic::Bags:
-        case StateTopic::Places:
+        // WT18b: one shape for the planner's topics; the row word says what a row is.
+        case PlayerbotBridge::BotStateTopic::Plan:
+        case PlayerbotBridge::BotStateTopic::Options:
+        case PlayerbotBridge::BotStateTopic::Route:
+        case PlayerbotBridge::BotStateTopic::QuestPlan:
+        case PlayerbotBridge::BotStateTopic::Bags:
+        case PlayerbotBridge::BotStateTopic::Places:
         {
             // LCB1e: the game's row word, whichever it is, and its sentence when it sends one.
             if (!Word(entry.kind))
@@ -398,9 +399,10 @@ bool TopicEntry(StateTopic topic, StateEntry const& entry, Json& value)
                 value["text"] = std::move(text);
             return true;
         }
-        case StateTopic::History:  // LC7: the planner shape and the entry's sentence in its own field.
-        case StateTopic::Lately:
-        case StateTopic::Known:
+        // LC7: the planner shape and the entry's sentence in its own field.
+        case PlayerbotBridge::BotStateTopic::History:
+        case PlayerbotBridge::BotStateTopic::Lately:
+        case PlayerbotBridge::BotStateTopic::Known:
         {
             auto const text = TopicText(entry.text, ChannelMaxTopicText);
             if (!Word(entry.kind) || text.empty())
@@ -412,6 +414,8 @@ bool TopicEntry(StateTopic topic, StateEntry const& entry, Json& value)
                      {"extra", std::clamp<int64_t>(entry.second, 0, UINT32_MAX)}};
             return true;
         }
+        default:  // From Needs on: the lines form above.
+            break;
     }
     return false;
 }
@@ -489,7 +493,8 @@ bool ValidIndex(AbilityIndex const& index)
     for (auto const& row : index.rows)
     {
         bool const fields = std::all_of(row.params.begin(), row.params.end(),
-                                        [](AbilityParam const& param) { return param.field <= AbilityField::Count; });
+                                        [](AbilityParam const& param)
+                                        { return param.field <= PlayerbotBridge::OrderField::Count; });
         if (!Word(row.name) || !names.insert(row.name).second ||
             (row.topic ? row.params.size() > 1 || !topics.insert(row.code).second
                        : !fields || !acts.insert(row.code).second))
@@ -528,7 +533,7 @@ AbilityIndex const& Abilities() { return Installed().index; }
 bool CatalogueInstalled() { return Installed().catalogue.is_object(); }
 
 // LC3: the installed catalogue's word for the topic.
-char const* StateTopicName(StateTopic topic)
+char const* StateTopicName(PlayerbotBridge::BotStateTopic topic)
 {
     auto const* row = TopicRowOf(topic);
     return row ? row->name.c_str() : "";
@@ -854,7 +859,8 @@ ChannelError ChannelPolicy::FinishQuery(ChannelEnvelope const& envelope, WorldSc
     }
 }
 
-ChannelError ChannelPolicy::FinishTopic(ChannelEnvelope const& envelope, WorldScope const& current, StateTopic topic,
+ChannelError ChannelPolicy::FinishTopic(ChannelEnvelope const& envelope, WorldScope const& current,
+                                        PlayerbotBridge::BotStateTopic topic,
                                         std::vector<StateEntry> const& entries, Clock now, std::string& body)
 {
     body.clear();
@@ -964,7 +970,8 @@ ChannelError ChannelPolicy::FinishFailure(ChannelEnvelope const& envelope, Chann
 
 ChannelError ChannelPolicy::FinishCommand(ChannelEnvelope const& envelope, std::string const& commandId,
                                           ChannelOutcome outcome, WorldScope const& current, Clock now,
-                                          std::string& body, CommandRefusal refusal, std::span<ChannelStep const> steps,
+                                          std::string& body, CommandRefusal refusal,
+                                          std::span<PlayerbotBridge::Order const> steps,
                                           std::span<ChannelStepResult const> ran)
 {
     body.clear();
@@ -1015,7 +1022,7 @@ ChannelError ChannelPolicy::FinishCommand(ChannelEnvelope const& envelope, std::
         auto const& rows = Installed().index.rows;  // LC16c: the act's row.
         for (std::size_t index = 0; index < steps.size(); ++index)
         {
-            auto const code = static_cast<uint8_t>(steps[index].intent);
+            auto const code = static_cast<uint8_t>(steps[index].Operation);
             auto const row = std::find_if(rows.begin(), rows.end(), [code](AbilityRow const& entry)
                                           { return !entry.topic && entry.code == code; });
             Json step = {{"act", row == rows.end() ? std::string() : row->name}};

@@ -78,28 +78,12 @@ private:
             why = CommandRefusal::Unavailable;
             return EffectResult::Rejected;
         }
-        std::vector<PlayerbotBridge::Order> orders;
-        for (ChannelStep const& step : command.steps)
+        std::vector<PlayerbotBridge::Order> orders = command.steps;
+        for (PlayerbotBridge::Order& order : orders)
         {
-            PlayerbotBridge::Order order;
-            order.Operation = step.intent;  // The row's playerbots Intent value.
             order.Bot = ticket.scope.botGuid;
             order.Controller = ticket.scope.controllerGuid;
             order.Group = guard.groupGuid;
-            order.Target = step.targetGuid;
-            order.TargetName = step.targetName;
-            order.QuestId = step.questId;
-            order.QuestName = step.questName;
-            order.PlaceName = step.place;
-            order.Icon = step.icon.value_or(0);
-            // OrderField::Shape: the index of the choice plus one (None without a shape).
-            order.Shape = step.shape ? static_cast<PlayerbotBridge::FormationShape>(*step.shape + 1)
-                                     : PlayerbotBridge::FormationShape::None;
-            order.ItemName = step.itemName;  // LC16c: OrderField ItemName, SpellName, Choice (its index), Count.
-            order.SpellName = step.spellName;
-            order.Choice = step.choice.value_or(0);
-            order.Count = step.count;
-            orders.push_back(std::move(order));
         }
         std::vector<PlayerbotBridge::StepOutcome> outcomes;
         auto const result =

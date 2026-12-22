@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <variant>
 
+#include "BridgeAbilities.h"
 #include "PastRules.h"
 #include "mod-ollama-chat_bridge.h"
 #include "mod-ollama-chat_bridge_intent.h"
@@ -82,54 +83,25 @@ enum class QueryKind : uint8_t
     Catalogue  // LC3: the ability catalogue; plain data, it names no unit.
 };
 
-enum class StateTopic : uint8_t
-{
-    Inventory,
-    Quests,
-    Cooldowns,
-    Strategies,
-    Spells,
-    Plan,  // WT18b: the planner's topics (append only; the wire index).
-    Options,
-    Route,
-    QuestPlan,
-    Bags,
-    Places,
-    History,  // LC7: the bot's record (playerbots RecordWords.h); each entry carries a sentence.
-    Lately,
-    Known
-};
-// The fourteen topics with an entry shape of their own. LC16c: any other topic row of the installed index (playerbots'
-// TopicRow past Known, its BotStateTopic value) is answered in the lines form; handler.cpp pins these fourteen values.
-constexpr std::size_t StateTopicCount = 14;
+// The topics before Needs have an entry shape of their own. LC16c: a topic row of the installed index from Needs on is
+// answered in the lines form.
+constexpr std::size_t StateTopicCount = static_cast<std::size_t>(PlayerbotBridge::BotStateTopic::Needs);
 
 // The installed catalogue's word for a topic. LCB1e: a result carries at most its catalogue row's limit of entries.
-char const* StateTopicName(StateTopic topic);
+char const* StateTopicName(PlayerbotBridge::BotStateTopic topic);
 
 // LC3: the ability catalogue as plain data, mod-playerbots' one table of acts and topics (PlayerbotBridge::Catalogue)
 // with its hash. The game adapter installs it once on the world thread before the channel takes requests; a selftest
 // installs a double. Commands and bot_state queries read their acts and topic names from it and query: catalogue
 // answers with it, so the channel keeps no word list of its own.
-enum class AbilityField : uint8_t  // PlayerbotBridge::OrderField: the order field an act's parameter fills.
-{
-    Target,
-    Icon,
-    PlaceName,
-    QuestId,
-    Shape,
-    ItemName,  // LC16c: an item or a spell by name (Place's text rules), a choice by its word, a count 1..1000.
-    SpellName,
-    Choice,
-    Count
-};
-
 struct AbilityParam
 {
     std::string name;
     std::string kind;  // unit, place, item, spell, quest, choice or count
     std::string sentence;
     std::vector<std::string> choices;
-    AbilityField field = AbilityField::Target;  // An act's; a topic's argument leaves it unread.
+    // An act's; a topic's argument leaves it unread.
+    PlayerbotBridge::OrderField field = PlayerbotBridge::OrderField::Target;
 };
 
 struct AbilityRefusal
@@ -201,7 +173,7 @@ struct ChannelQuery
     uint64_t controllerGuid = 0;
     uint64_t botGuid = 0;
     QueryKind kind = QueryKind::ObservableGroup;
-    StateTopic topic = StateTopic::Inventory;  // Only for QueryKind::BotState.
+    PlayerbotBridge::BotStateTopic topic = PlayerbotBridge::BotStateTopic::Inventory;  // Only for QueryKind::BotState.
     std::string place;                         // WT18b: route only, the place the route goes to.
 };
 // J6e-c: arm, replace or clear the route bot's watch; its id shares the command replay namespace.
@@ -299,7 +271,8 @@ public:
     ChannelError FinishQuery(ChannelEnvelope const& envelope, WorldScope const& current,
                              std::vector<Participant> const& observedUnits, Clock now, std::string& body);
     // J5f-b: a bot_state result (`topic`, `entries`); a query id still never authorizes a command.
-    ChannelError FinishTopic(ChannelEnvelope const& envelope, WorldScope const& current, StateTopic topic,
+    ChannelError FinishTopic(ChannelEnvelope const& envelope, WorldScope const& current,
+                             PlayerbotBridge::BotStateTopic topic,
                              std::vector<StateEntry> const& entries, Clock now, std::string& body);
     // LC3: a catalogue result (`catalogue`: hash, version, abilities, maxSteps, rows), the installed index's.
     ChannelError FinishCatalogue(ChannelEnvelope const& envelope, WorldScope const& current, Clock now,
@@ -312,7 +285,8 @@ public:
     // applied, and a step that ran and ended the order gives the order its reason.
     ChannelError FinishCommand(ChannelEnvelope const& envelope, std::string const& commandId, ChannelOutcome outcome,
                                WorldScope const& current, Clock now, std::string& body,
-                               CommandRefusal refusal = CommandRefusal::None, std::span<ChannelStep const> steps = {},
+                               CommandRefusal refusal = CommandRefusal::None,
+                               std::span<PlayerbotBridge::Order const> steps = {},
                                std::span<ChannelStepResult const> ran = {});
     // J6e-c: `watch.result` with outcome armed, cleared or rejected (rejected also `reason` and `reasonText`).
     ChannelError FinishWatch(ChannelEnvelope const& envelope, std::string const& commandId, WatchOutcome outcome,

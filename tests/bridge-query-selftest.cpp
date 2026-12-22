@@ -22,6 +22,7 @@ struct EffectPhase
 namespace
 {
 using namespace OllamaBridge;
+using PlayerbotBridge::BotStateTopic;
 using Json = nlohmann::json;
 unsigned checks = 0;
 void Check(bool condition, char const* label)
@@ -87,9 +88,9 @@ struct Source : QueryWorldSource
     bool topicReadable = true;
     unsigned topicReads = 0;
     uint64_t topicBot = 0;
-    StateTopic topicAsked = StateTopic::Inventory;
+    BotStateTopic topicAsked = BotStateTopic::Inventory;
     std::string topicPlace = "unread";
-    bool ReadTopic(WorldTicket const& ticket, StateTopic topic, std::string const& place,
+    bool ReadTopic(WorldTicket const& ticket, BotStateTopic topic, std::string const& place,
                    std::vector<StateEntry>& entries) override
     {
         ++topicReads;
@@ -356,7 +357,7 @@ void TopicPublication()
     Check(json.at("type") == "query.result" && json.at("topic") == "cooldowns" && json.at("entries").size() == 1 &&
               json.at("entries").at(0).at("seconds") == 1800,
           "source entries filtered into the topic result");
-    Check(f.source.topicReads == 1 && f.source.topicBot == 11 && f.source.topicAsked == StateTopic::Cooldowns &&
+    Check(f.source.topicReads == 1 && f.source.topicBot == 11 && f.source.topicAsked == BotStateTopic::Cooldowns &&
               f.source.topicPlace.empty(),
           "the route's own bot read once for the asked topic, with no place");
     Check(f.source.resolves == 0, "a topic reads no other unit");
@@ -375,7 +376,7 @@ void TopicPublication()
               json.at("entries").size() == 2 && json.at("entries").at(0).at("row") == "total" &&
               json.at("entries").at(1).at("row") == "leg" && json.at("entries").at(0).at("value") == 95,
           "a route result carries its rows");
-    Check(f.source.topicReads == 3 && f.source.topicAsked == StateTopic::Route && f.source.topicPlace == "Goldshire",
+    Check(f.source.topicReads == 3 && f.source.topicAsked == BotStateTopic::Route && f.source.topicPlace == "Goldshire",
           "the route place reaches the source read");
     packet = ask("topic-6", "route");
     Check(packet && packet->error == ChannelError::Invalid && f.source.topicReads == 3,

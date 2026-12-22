@@ -13,6 +13,7 @@
 namespace
 {
 using namespace OllamaBridge;
+using PlayerbotBridge::BotStateTopic;
 using Json = nlohmann::json;
 unsigned checks = 0;
 void Check(bool value, char const* label)
@@ -376,7 +377,7 @@ struct ReadSource : QueryWorldSource
         unit = {guid, 33, "unit-" + std::to_string(guid), 70};
         return true;
     }
-    bool ReadTopic(WorldTicket const&, StateTopic, std::string const&, std::vector<StateEntry>& entries) override
+    bool ReadTopic(WorldTicket const&, BotStateTopic, std::string const&, std::vector<StateEntry>& entries) override
     {
         entries.clear();
         return true;
