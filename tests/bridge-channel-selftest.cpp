@@ -585,6 +585,17 @@ void Topics()
               entries.at(2).at("status") == "active" && entries.at(1).at("done") == 0 &&
               entries.at(1).at("needed") == 10000,
           "quest progress bounded");
+    {
+        std::vector<StateEntry> given{{"Gave up", "given_up", 0, 0, "no_time"},
+                                      {"Unclear", "given_up", 0, 0, "abandoned"},
+                                      {"Held", "active", 0, 1, "no_time"}};
+        auto const out = Topic(f, "quests-given", BotStateTopic::Quests, given);
+        Check(out.size() == 3 && out.at(0).at("status") == "given_up" && out.at(0).at("reason") == "no_time" &&
+                  Keys(out.at(0), {"title", "status", "done", "needed", "reason"}) &&
+                  Keys(out.at(1), {"title", "status", "done", "needed"}) &&
+                  Keys(out.at(2), {"title", "status", "done", "needed"}),
+              "a given-up quest with its reason word; no reason for another word or status");
+    }
 
     // Cooldowns: the row's limit of entries, only positive seconds, capped at a week.
     std::vector<StateEntry> cooldowns{{"Ready", "", 0, 0}};

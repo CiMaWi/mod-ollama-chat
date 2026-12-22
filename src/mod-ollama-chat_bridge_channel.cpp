@@ -357,13 +357,18 @@ bool TopicEntry(PlayerbotBridge::BotStateTopic topic, StateEntry const& entry, J
         }
         case PlayerbotBridge::BotStateTopic::Quests:
         {
-            if (entry.kind != "active" && entry.kind != "complete" && entry.kind != "failed")
+            if (entry.kind != "active" && entry.kind != "complete" && entry.kind != "failed" && entry.kind != "given_up")
                 return false;
             auto const needed = std::clamp<int64_t>(entry.second, 0, 10000);
             value = {{"title", name},
                      {"status", entry.kind},
                      {"done", std::clamp<int64_t>(entry.first, 0, needed)},
                      {"needed", needed}};
+            // LC32b: a given-up quest's reason word; the game sends none for a cause it cannot put plainly.
+            if (entry.kind == "given_up" &&
+                (entry.text == "no_time" || entry.text == "nothing_found" || entry.text == "no_ender" ||
+                 entry.text == "too_hard"))
+                value["reason"] = entry.text;
             return true;
         }
         case PlayerbotBridge::BotStateTopic::Cooldowns:

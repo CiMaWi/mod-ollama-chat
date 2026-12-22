@@ -144,7 +144,10 @@ bool BridgeBotStateTopic(uint64_t botGuid, PlayerbotBridge::BotStateTopic topic,
         if (topic == PlayerbotBridge::BotStateTopic::Inventory)
             entry.kind = item.code ? "equipped" : "bag";
         else if (topic == PlayerbotBridge::BotStateTopic::Quests)
-            entry.kind = item.code == 1 ? "complete" : item.code == 2 ? "failed" : "active";
+            entry.kind = item.code == 1   ? "complete"
+                         : item.code == 2 ? "failed"
+                         : item.code == 3 ? "given_up"
+                                          : "active";
         else if (topic == PlayerbotBridge::BotStateTopic::Strategies)
             entry.kind = item.code ? "combat" : "non_combat";
         entries.push_back(std::move(entry));
