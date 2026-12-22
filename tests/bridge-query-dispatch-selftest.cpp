@@ -92,6 +92,7 @@ struct Player : Unit
     bool InArena() const { return false; }
     bool combat = false;
     bool IsInCombat() const { return combat; }
+    bool HasSkill(uint32_t) const { return false; }
     float GetDistance(Player* other) const { return other->distance; }
     Guild* GetGuild() const { return nullptr; }
     uint32_t GetGuildId() const { return 0; }

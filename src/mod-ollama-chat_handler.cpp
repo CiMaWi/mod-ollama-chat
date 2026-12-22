@@ -247,7 +247,7 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
                 hears(bot);
     }
 
-    BridgeHeard(player, sourceLocal, msg, bots);
+    BridgeHeard(player, sourceLocal, lang, msg, bots);
 }
 
 // --------------------------------------------------------------------------

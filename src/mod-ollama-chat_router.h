@@ -74,15 +74,17 @@ struct Pick
     bool operator==(Pick const& other) const = default;
 };
 
-// Those last spoken with first, the latest at the front, then the nearest; at most MaxListeners.
+// Those last spoken with first, the latest at the front, then the nearest.
+inline auto Closeness(Listener const& listener)
+{
+    return std::make_tuple(-listener.lastSpokenMs, listener.distance, listener.guid);
+}
+
+// At most MaxListeners, the closest.
 inline void Bound(std::vector<Listener>& listeners)
 {
     std::sort(listeners.begin(), listeners.end(),
-              [](Listener const& left, Listener const& right)
-              {
-                  return std::make_tuple(-left.lastSpokenMs, left.distance, left.guid) <
-                         std::make_tuple(-right.lastSpokenMs, right.distance, right.guid);
-              });
+              [](Listener const& left, Listener const& right) { return Closeness(left) < Closeness(right); });
     if (listeners.size() > MaxListeners)
         listeners.resize(MaxListeners);
 }
@@ -117,6 +119,27 @@ inline std::size_t NameAt(std::string_view line, std::string_view name)
     }
 }
 
+// The order in which a crowd is read, so that the first MaxListeners who can answer are the right ones: whom the line
+// names, in the order of the names, then the closest.
+inline void Rank(std::string_view line, std::vector<Listener>& listeners)
+{
+    std::vector<std::pair<std::size_t, Listener>> ranked;
+    ranked.reserve(listeners.size());
+    for (Listener& listener : listeners)
+    {
+        std::size_t const at = NameAt(line, listener.name);
+        ranked.emplace_back(at, std::move(listener));
+    }
+    std::sort(ranked.begin(), ranked.end(),
+              [](auto const& left, auto const& right)
+              {
+                  return std::make_pair(left.first, Closeness(left.second)) <
+                         std::make_pair(right.first, Closeness(right.second));
+              });
+    for (std::size_t i = 0; i < ranked.size(); ++i)
+        listeners[i] = std::move(ranked[i].second);
+}
+
 // The listener the line names, the one named first when it names several; 0 for none.
 inline uint64_t NameCheck(std::string_view line, std::vector<Listener> const& listeners)
 {
@@ -148,8 +171,6 @@ inline Choice Choose(Where where, std::string_view line, std::vector<Listener> c
         return {listeners.front().guid, false};
     if (uint64_t const named = NameCheck(line, listeners))
         return {named, false};
-    if (where != Where::Party)  // An unaddressed line outside the party opens nothing until LC27.
-        return {};
     if (listeners.size() == 1)
         return {listeners.front().guid, false};
     return {0, true};

@@ -16,9 +16,9 @@ struct Watch;
 bool BridgeHuman(Player* player);
 
 // World thread, LC25b: a human's line that these bots could hear. It goes straight to the one it is meant for (a
-// whisper, a named bot, the party's only listener); otherwise the router is asked, and its names are submitted when it
-// answers.
-void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, std::string const& text,
+// whisper, a named bot, the only listener); otherwise the router is asked, and its names are submitted when it
+// answers. language (Language): who does not understand a say or yell is no listener.
+void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t language, std::string const& text,
                  std::vector<Player*> const& bots);
 
 // World thread: a human's line to a bot (or a fired watch's wake) opens a bridge generation on the conversation's

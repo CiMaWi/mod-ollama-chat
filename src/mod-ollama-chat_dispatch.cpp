@@ -655,9 +655,10 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
         default:
             return false;
     }
+    // A say or yell that is not addressed needs a reason to be answered: the router's, a wake, a cause, a bot's line
     if (guard.source != source ||
         ((source == DispatchSource::Say || source == DispatchSource::Yell) && !input.directAddress &&
-         input.wakeCondition.empty() && input.cause.empty() && input.speakerBot.empty()))
+         input.routeReason.empty() && input.wakeCondition.empty() && input.cause.empty() && input.speakerBot.empty()))
         return false;
     auto settings = OllamaConfig_Snapshot();
     Identity const identity{settings.bridge.instance, settings.bridge.provider, settings.bridge.endpoint, scope.epoch};

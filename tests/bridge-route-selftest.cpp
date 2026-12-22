@@ -51,8 +51,9 @@ void ChoiceTests()
         {Where::Party, "Can anyone heal?", three, ask, "a line to several goes to the router"},
         {Where::Party, "Where is Doran?", three, ask, "the name of nobody who listens names nobody"},
         {Where::Nearby, "CALE!", three, {3, false}, "a named bot nearby gets the line"},
-        {Where::Nearby, "Nice weather.", three, nobody, "an unaddressed line nearby reaches nobody"},
-        {Where::Nearby, "Nice weather.", one, nobody, "nor the only one nearby"},
+        {Where::Nearby, "Nice weather.", three, ask, "a line to nobody in particular goes to the router"},
+        {Where::Nearby, "Nice weather.", one, {1, false}, "the only one nearby gets it"},
+        {Where::Nearby, "Nice weather.", {}, nobody, "nobody nearby, no reaction"},
         {Where::Party, "Hello?", {}, nobody, "no listener, no reaction"},
     };
     for (Row const& row : rows)
@@ -92,6 +93,15 @@ void BoundTests()
     Check(many.size() == MaxListeners && many[0].guid == 20 && many[1].guid == 19 && many[2].guid == 1 &&
               many.back().guid == 10,
           "the last spoken with first, then the nearest, at most twelve");
+
+    std::vector<Listener> crowd{Bot(1, "Aldric", 1.0f), Bot(2, "Bera", 2.0f), Bot(3, "Cale", 9.0f, 100),
+                                Bot(4, "Doran", 20.0f), Bot(5, "Edrick", 30.0f)};
+    Rank("Edrick and Doran, over here!", crowd);
+    std::vector<uint64_t> order;
+    for (Listener const& listener : crowd)
+        order.push_back(listener.guid);
+    Check(order == std::vector<uint64_t>{5, 4, 3, 1, 2} && crowd[0].name == "Edrick",
+          "a crowd is read from whom the line names, as it names them, then the last spoken with, then the nearest");
 }
 
 void WaitingTests()

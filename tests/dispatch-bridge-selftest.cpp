@@ -5,6 +5,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <deque>
 #include <iostream>
@@ -44,6 +45,7 @@ std::vector<std::string> routed;  // LC10: every routed message, in order.
 unsigned routeFailAt = 0;         // LC10: the route call (1-based) that fails; 0 = none.
 bool adapterMode = false;
 bool secondBot = false;  // From players[3] on, whoever is no human is a bot too, sharing the first bot's AI double.
+unsigned listenersRead = 0;  // LC27: personality reads, one per accepted listener.
 unsigned findCalls = 0;  // LCB3c: game reads in adapter mode, to count captures.
 
 void Check(bool condition, char const* message)
@@ -100,7 +102,10 @@ struct Unit
     virtual Player* ToPlayer() { return nullptr; }
     bool IsInMap(Unit* p) const { return inWorld && p->inWorld && map == p->map && instance == p->instance; }
     bool InSamePhase(Unit* p) const { return (phase & p->phase) != 0; }
-    bool IsWithinDistInMap(Unit* p, float d) const { return IsInMap(p) && InSamePhase(p) && p->distance <= d; }
+    bool IsWithinDistInMap(Unit* p, float d) const
+    {
+        return IsInMap(p) && InSamePhase(p) && std::abs(p->distance - distance) <= d;
+    }
     bool CanSeeOrDetect(Unit* p, bool ignoreStealth, bool) const { return ignoreStealth || (visible && p->visible); }
 };
 struct Player : Unit
@@ -121,7 +126,9 @@ struct Player : Unit
     bool InArena() const { return false; }
     bool combat = false;
     bool IsInCombat() const { return combat; }
-    float GetDistance(Player* other) const { return other->distance; }
+    float GetDistance(Player* other) const { return std::abs(other->distance - distance); }
+    uint32_t tongue = 0;  // The one racial language skill it has.
+    bool HasSkill(uint32_t skill) const { return skill == tongue; }
     Guild* GetGuild() const { return nullptr; }
     uint32_t GetGuildId() const { return 0; }
 };
@@ -397,6 +404,7 @@ bool ReadBotFacts(ObjectGuid const&, BotFacts& facts)
 }
 bool ReadBotPersonality(ObjectGuid const&, BotPersonality& out)
 {
+    ++listenersRead;
     out.words = {"MARKERTRAIT"};
     if (factsTick)
         out.words.push_back("trait" + std::to_string(factsTick));
@@ -526,12 +534,12 @@ bool Submit(bool addressed = true, std::string memory = {}, int64_t lifetimeMs =
     request.botGuid = gameGuard.scope.botGuid;  // 11 except in the DS.14 silent tests (one bot per command).
     request.targetGuid = 33;
     request.botName = "Bot";
-    request.source = SRC_PARTY_LOCAL;
+    request.source = gameGuard.source == OllamaBridge::DispatchSource::Say ? SRC_SAY_LOCAL : SRC_PARTY_LOCAL;
     request.directAddress = addressed;
     request.scopeKey = "party-99";
     OllamaBridge::Context input;
     input.speakerGuid = 33;
-    input.channel = "party";
+    input.channel = gameGuard.scope.channel;
     input.text = "Are you ready?";
     input.directAddress = addressed;
     input.memory = std::move(memory);
@@ -600,6 +608,14 @@ void GuardTests()
     Check(
         !OllamaBridge::DispatchGuardCurrent(ticket, captured, captured, {now.unixMs, ticket.request.deadline.steadyMs}),
         "steady deadline");
+
+    Reset();
+    gameGuard.source = OllamaBridge::DispatchSource::Say;
+    gameGuard.scope.channel = "direct";
+    gameGuard.scope.contextId = "say";
+    Check(g_bridgeWorld.ObserveScope(gameGuard.scope, OllamaBridge::Now()), "say scope observed");
+    Check(!Submit(false) && g_queue.empty(), "a say that is not addressed needs a reason");
+    Check(Submit(), "an addressed say needs none");
 }
 
 void AdmissionTests()
@@ -2017,37 +2033,36 @@ void HeardTests()
     };
 
     fixture();
-    BridgeHeard(&players[2], SRC_WHISPER_LOCAL, text, {&players[3]});
+    BridgeHeard(&players[2], SRC_WHISPER_LOCAL, LANG_COMMON, text, {&players[3]});
     Check(straight(44), "heard: a whisper goes to its receiver");
     fixture();
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, {&players[4]});
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, {&players[4]});
     Check(straight(55), "heard: the only listener gets the line");
     fixture();
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, "Hold the door, person3!", three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, "Hold the door, person3!", three);
     Check(straight(44), "heard: a named bot gets the line");
     fixture();
-    BridgeHeard(&players[2], SRC_SAY_LOCAL, "Hold the door, Person4!", three);
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, "Hold the door, Person4!", three);
     Check(straight(55), "heard: a bot named in say gets the line");
     fixture();
-    BridgeHeard(&players[2], SRC_SAY_LOCAL, text, three);
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, {});
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, {});
     Check(g_queue.empty() && !g_routedLines.Has("party-99"), "heard: nobody is meant, nobody is asked");
 
     // A bot that could not answer here is no listener: two are left, then one
     fixture();
     players[4].team = 1;
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, "Hold the door, Person4!", three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, "Hold the door, Person4!", three);
     Check(routed() && g_queue[0].route->request.ask.listeners.size() == 2,
           "heard: only those who can answer are asked");
     fixture();
     players[3].team = players[4].team = 1;
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     Check(straight(11), "heard: one left is the only listener");
 
     fixture();
     routerResult.picks = {{44, "asked_group"}, {11, "addressed"}};
     players[4].combat = true;
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     std::string const scopeKey = BridgeWakeScopeKey(&players[2], SRC_PARTY_LOCAL);
     Check(routed() && routerAsked.empty(), "heard: one question, and the world thread does not wait for it");
     {
@@ -2078,7 +2093,7 @@ void HeardTests()
               second.botGuid == 11 && second.input.routeReason == "addressed" && second.input.directAddress &&
               first.input.text == text,
           "heard: each with its reason");
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     {
         OllamaRouter::Ask const& ask = g_queue.back().route->request.ask;
         Check(ask.listeners.size() == 3 && ask.listeners[2].guid == 55 && !ask.listeners[2].lastSpokenMs &&
@@ -2087,7 +2102,7 @@ void HeardTests()
     }
 
     fixture();
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     Check(g_routedLines.Has(scopeKey), "heard: the scope waits");
     answer();
     Check(g_queue.empty() && !g_routedLines.Has(scopeKey), "heard: none submits nobody and ends the wait");
@@ -2102,26 +2117,26 @@ void HeardTests()
 
     fixture();
     routerResult = {false, {}, "bridge_unavailable"};
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     answer();
     Check(routerAsked.size() == 1 && g_queue.empty() && !g_routedLines.Has(scopeKey),
           "heard: a failure submits nobody the line does not name");
 
     fixture();
     g_GlobalMessagesPerMinute = 1;
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     Check(routed() && g_routedLines.Has(scopeKey) && !rateBlockedCalls, "heard: a question takes no place");
     routerResult.picks = {{44, "asked_group"}};
     answer();
     Check(g_queue.size() == 1 && !g_queue[0].route, "heard: its bot takes the last place");
     g_queue.clear();
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     Check(g_queue.empty() && !g_routedLines.Has(scopeKey) && rateBlockedCalls == 1,
           "heard: at the ceiling the router is not asked, and nothing waits");
 
     fixture();
     routerResult.picks = {{44, "asked_group"}, {11, "asked_group"}};
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     players[3].online = false;  // It logged out and left the group
     party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}, {ObjectGuid(55)}};
     answer();
@@ -2129,22 +2144,176 @@ void HeardTests()
           "heard: a bot gone meanwhile is passed over");
     fixture();
     routerResult.picks = {{44, "asked_group"}};
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     players[2].online = false;
     answer();
     Check(g_queue.empty() && !g_routedLines.Has(scopeKey), "heard: nobody answers a speaker who left");
 
     fixture();
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     RetireBridgeWork();
     Check(!g_routedLines.Has(scopeKey), "heard: a reload ends the wait it drops the question of");
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     Check(g_queue.empty() && !g_routedLines.Has(scopeKey), "heard: without a bridge nothing waits");
     fixture();
     uint64_t const generation = g_bridgeGeneration.exchange(0);
-    BridgeHeard(&players[2], SRC_PARTY_LOCAL, text, three);
+    BridgeHeard(&players[2], SRC_PARTY_LOCAL, LANG_COMMON, text, three);
     Check(g_queue.empty() && !g_routedLines.Has(scopeKey), "heard: nor when the question is refused");
     g_bridgeGeneration = generation;
+    AdapterFixture();
+}
+
+// LC27: a say or yell that names nobody. Every bot that hears and understands it is asked about, at most twelve, and
+// the router's picks answer where it was said.
+void OpenLineTests()
+{
+    std::vector<Player*> const three{&players[0], &players[3], &players[4]};
+    std::string const text = "Nice weather today.";
+    auto const fixture = []
+    {
+        AdapterFixture();
+        OpenChannel();
+        secondBot = true;
+        for (std::size_t i = 3; i < std::size(players); ++i)
+        {
+            players[i].human = false;
+            players[i].group = nullptr;
+        }
+        party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}};
+        routerAsked.clear();
+        routerThreads.clear();
+        throwRouter = false;
+        routerResult = {true, {}, {}};
+    };
+    auto const asked = []
+    {
+        std::vector<uint64_t> guids;
+        if (g_queue.size() == 1 && g_queue[0].route)
+            for (OllamaRouter::Listener const& listener : g_queue[0].route->request.ask.listeners)
+                guids.push_back(listener.guid);
+        return guids;
+    };
+    auto const answer = []
+    {
+        Task task = std::move(g_queue.front());
+        g_queue.pop_front();
+        std::thread([&task] { RunBridgeTask(task); }).join();
+        OllamaBotRandomChatter::Tick();
+    };
+    using Guids = std::vector<uint64_t>;
+
+    for (auto const source : {SRC_SAY_LOCAL, SRC_YELL_LOCAL})
+    {
+        fixture();
+        routerResult.picks = {{55, "overheard"}, {44, "open_invitation"}};
+        BridgeHeard(&players[2], source, LANG_COMMON, text, three);
+        std::string const scopeKey = BridgeWakeScopeKey(&players[2], source);
+        Check(asked() == Guids{11, 44, 55} && g_queue[0].route->request.ask.where == OllamaRouter::Where::Nearby &&
+                  g_queue[0].route->request.ask.text == text,
+              "open: one question lists the three who hear it");
+        Check(routerAsked.empty() && g_routedLines.Has(scopeKey),
+              "open: the world thread does not wait, the scope does");
+        answer();
+        Check(routerAsked.size() == 1 && g_queue.size() == 2 && !g_routedLines.Has(scopeKey),
+              "open: exactly the picks are submitted");
+        for (std::size_t i = 0; i < 2; ++i)
+        {
+            auto const& request = g_queue[i].request;
+            auto const& input = request.bridgeTicket.request.input;
+            Check(request.botGuid == (i ? 44u : 55u) && request.source == source && !input.directAddress &&
+                      !request.directAddress && input.text == text &&
+                      input.routeReason == (i ? "open_invitation" : "overheard"),
+                  "open: each where the line was said, with its reason and not as addressed");
+        }
+    }
+
+    // Who hears it: say and yell each have their distance, the other side and an unknown language hear nothing
+    fixture();
+    players[4].distance = 26;
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, three);
+    Check(asked() == Guids{11, 44}, "open: out of say range is no listener");
+    fixture();
+    players[3].distance = 60;
+    players[4].distance = 101;
+    BridgeHeard(&players[2], SRC_YELL_LOCAL, LANG_COMMON, text, three);
+    Check(asked() == Guids{11, 44}, "open: a yell carries further, and ends too");
+    fixture();
+    players[4].team = 1;
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, three);
+    Check(asked() == Guids{11, 44}, "open: the other side is no listener");
+    fixture();
+    players[0].tongue = players[4].tongue = 111;
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_DWARVISH, text, three);
+    Check(asked() == Guids{11, 55}, "open: who does not understand the language is no listener");
+    fixture();
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_UNIVERSAL, text, three);
+    Check(asked().size() == 3, "open: everyone understands the universal language");
+    fixture();
+    for (Player* bot : three)
+        bot->team = 1;
+    players[2].team = 1;
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_ORCISH, text, three);
+    Check(asked().size() == 3, "open: each side understands its own language without a skill");
+    fixture();
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_DWARVISH, "Person3, come here!", three);
+    Check(g_queue.empty(), "open: nor does a name reach who does not understand");
+
+    // One listener needs no router, and none is nobody
+    fixture();
+    players[3].distance = players[4].distance = 30;
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, three);
+    Check(g_queue.size() == 1 && !g_queue[0].route && g_queue[0].request.botGuid == 11 && !g_routedLines.Has("Say"),
+          "open: the only listener gets the line");
+    fixture();
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, {});
+    Check(g_queue.empty(), "open: nobody near, nobody asked");
+    fixture();
+    g_DisableForSayYell = true;
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, three);
+    Check(g_queue.empty(), "open: the switch for say and yell still silences them");
+
+    // A crowd of twenty: the later in the array the nearer, listed from the furthest
+    std::vector<Player*> crowd;
+    for (std::size_t i = 3; i < 23; ++i)
+        crowd.push_back(&players[i]);
+    auto const spread = [&]
+    {
+        fixture();
+        for (std::size_t i = 3; i < 23; ++i)
+            players[i].distance = static_cast<float>(25 - i);
+    };
+    spread();
+    listenersRead = 0;
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, crowd);
+    Guids nearest;
+    for (std::size_t i = 22; i > 10; --i)
+        nearest.push_back(players[i].guid);
+    Check(asked() == nearest && listenersRead == OllamaRouter::MaxListeners,
+          "open: a crowd is asked about and read up to the bound, the nearest");
+    spread();
+    players[22].visible = players[21].visible = false;
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, crowd);
+    Check(asked().size() == OllamaRouter::MaxListeners && asked().front() == players[20].guid &&
+              asked().back() == players[9].guid,
+          "open: one that cannot answer takes no place");
+    spread();
+    Check(BridgeSubmit(&players[3], &players[2], SRC_WHISPER_LOCAL, "Hello.", true, "scope"), "open: talk fixture");
+    g_queue.clear();
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, crowd);
+    Check(asked().size() == OllamaRouter::MaxListeners && asked().front() == players[3].guid,
+          "open: whom the speaker talked with is kept, however far");
+    spread();
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, "Is that you, person4?", crowd);
+    Check(g_queue.size() == 1 && !g_queue[0].route && g_queue[0].request.botGuid == players[4].guid &&
+              g_queue[0].request.directAddress,
+          "open: a named bot at the edge of a crowd is found");
+
+    // Without the router's answer nobody reacts
+    fixture();
+    routerResult = {false, {}, "bridge_unavailable"};
+    BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, text, three);
+    answer();
+    Check(routerAsked.size() == 1 && g_queue.empty(), "open: a failure submits nobody");
     AdapterFixture();
 }
 
@@ -2175,6 +2344,7 @@ int main()
         BotLineTests();
         RouteTests();
         HeardTests();
+        OpenLineTests();
         g_queue.clear();
         g_done.clear();
         Check(!OllamaBridge::DispatchSlot::Used(), "final no leaked slots");
