@@ -165,6 +165,18 @@
             "success": "PASS \\d+ production filtered query/event helper checks"
         },
         {
+            "file": "bridge-route-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot",
+                "deps"
+            ],
+            "sources": [
+                "src/mod-ollama-chat_bridge.cpp"
+            ],
+            "success": "PASS \\d+ route checks"
+        },
+        {
             "file": "bridge-selftest.cpp",
             "includes": [
                 "tests/doubles",

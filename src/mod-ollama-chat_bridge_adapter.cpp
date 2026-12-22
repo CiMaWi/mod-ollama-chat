@@ -534,7 +534,7 @@ enum class Refused : uint8_t
 bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text,
                 std::string const& cause, bool addressed, std::string const& scopeKey, OllamaBridge::Watch const* wake,
                 OllamaBridge::WorldScope* opened, Refused* refused = nullptr, bool announcement = false,
-                Player* hearer = nullptr)
+                Player* hearer = nullptr, std::string const& routeReason = {})
 {
     using namespace OllamaBridge;
     uint64_t const hearerGuid = hearer ? hearer->GetGUID().GetRawValue() : 0;
@@ -645,6 +645,7 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     if (!cause.empty() && input.observations.size() > 1)
         input.observations[1] = "The player who hears you is " + speaker->GetName() + ".";
     input.directAddress = addressed;
+    input.routeReason = routeReason;
     // J6e-c: a chain starts at the player's line; a wake carries its watch's origin, depth and condition.
     input.originUnixMs = wake ? wake->originUnixMs : now.unixMs;
     if (wake)
@@ -730,11 +731,12 @@ bool StarterStillTrue(StarterRules::Entry const& entry)
 }  // namespace
 
 bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text, bool addressed,
-                  std::string const& scopeKey, OllamaBridge::Watch const* wake)
+                  std::string const& scopeKey, OllamaBridge::Watch const* wake, std::string const& routeReason)
 {
     OllamaBridge::WorldScope scope;
     Refused refused = Refused::No;
-    if (!BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, &scope, &refused))
+    if (!BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, &scope, &refused, false,
+                    nullptr, routeReason))
     {
         if (refused == Refused::Ceiling)
             Governor_NoteRateBlocked();

@@ -190,6 +190,10 @@ OllamaBridge::DispatchGuard gameGuard;
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return config; }
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const&, OllamaBridge::Request const&) { return apiResult; }
+OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, OllamaBridge::RouteRequest const&)
+{
+    return {};
+}
 bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player* player) { return player->group != nullptr; }
 void OllamaWorldSnapshot::Build() {}

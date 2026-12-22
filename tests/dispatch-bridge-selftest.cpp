@@ -287,6 +287,11 @@ namespace
 OllamaEndpointSettings config;
 OllamaEndpointSettings observedSettings;
 OllamaApiResult apiResult;
+// LC25b: the router's answer, and which requests were posted from which thread
+OllamaBridge::RouteResult routerResult;
+std::vector<OllamaBridge::RouteRequest> routerAsked;
+std::vector<std::thread::id> routerThreads;
+bool throwRouter = false;
 }  // namespace
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return config; }
@@ -302,6 +307,14 @@ OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const& settings, Ollama
     if (throwApi)
         throw std::runtime_error("synthetic failure");
     return apiResult;
+}
+OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, OllamaBridge::RouteRequest const& request)
+{
+    routerAsked.push_back(request);
+    routerThreads.push_back(std::this_thread::get_id());
+    if (throwRouter)
+        throw std::runtime_error("synthetic failure");
+    return routerResult;
 }
 bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
@@ -1825,6 +1838,145 @@ void BotLineTests()
     AdapterFixture();
 }
 
+// LC25b: a party line's route. The world thread asks and answers; only a worker posts.
+void RouteTests()
+{
+    using OllamaRouter::Pick;
+    std::vector<Pick> picked;
+    unsigned answers = 0;
+    unsigned submitted = 0;
+    std::string line;
+    auto const fixture = [&](std::string text = "Can anyone hold the door?")
+    {
+        AdapterFixture();
+        secondBot = true;
+        players[3].human = players[4].human = false;
+        party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}, {ObjectGuid(44)}, {ObjectGuid(55)}};
+        routerAsked.clear();
+        routerThreads.clear();
+        routerResult = {};
+        throwRouter = false;
+        picked.clear();
+        answers = submitted = 0;
+        line = std::move(text);
+    };
+    auto const ask = [&]
+    {
+        OllamaRouter::Ask question;
+        question.controllerGuid = question.speakerGuid = 33;
+        question.speakerName = "Person2";
+        question.text = line;
+        for (unsigned const i : {0u, 3u, 4u})
+            question.listeners.push_back(
+                {players[i].guid, players[i].name, "Human", "Warrior", {}, false, true, static_cast<float>(i), 0});
+        return OllamaDispatch_Route(std::move(question),
+                                    [&](std::vector<Pick> const& picks)
+                                    {
+                                        ++answers;
+                                        picked = picks;
+                                        for (Pick const& pick : picks)
+                                            submitted += BridgeSubmit(
+                                                ObjectAccessor::FindConnectedPlayer(ObjectGuid(pick.guid)), &players[2],
+                                                SRC_PARTY_LOCAL, line, pick.reason == OllamaRouter::Addressed,
+                                                "party-99", nullptr, pick.reason);
+                                    });
+    };
+    // The queued route on a worker thread of its own, as WorkerLoop runs it
+    auto const work = []
+    {
+        Task task = std::move(g_queue.front());
+        g_queue.pop_front();
+        std::thread([&task] { RunBridgeTask(task); }).join();
+    };
+
+    fixture();
+    routerResult = {true, {{44, "asked_group"}, {11, "addressed"}}, {}};
+    Check(ask() && g_queue.size() == 1 && routerAsked.empty(), "route: asked, and not posted by the world thread");
+    OllamaBotRandomChatter::Tick();
+    Check(routerAsked.empty() && !answers, "route: a world tick neither posts nor waits");
+    work();
+    Check(routerAsked.size() == 1 && routerThreads[0] != std::this_thread::get_id(), "route: one post, by a worker");
+    Check(routerAsked[0].ask.listeners.size() == 3 && !answers, "route: every listener asked, the answer still waits");
+    OllamaBotRandomChatter::Tick();
+    Check(answers == 1 && submitted == 2 && g_queue.size() == 2, "route: exactly the answer's bots are submitted");
+    auto const& first = g_queue[0].request.bridgeTicket.request;
+    auto const& second = g_queue[1].request.bridgeTicket.request;
+    Check(first.botGuid == 44 && first.input.routeReason == "asked_group" && !first.input.directAddress &&
+              second.botGuid == 11 && second.input.routeReason == "addressed" && second.input.directAddress,
+          "route: each with its reason");
+    Check(routerAsked[0].requestId.starts_with(routerAsked[0].epoch + "-r"),  // A generation's is <epoch>-<number>.
+          "route: its id is no generation's");
+    OllamaBotRandomChatter::Tick();
+    Check(answers == 1, "route: answered once");
+
+    fixture("What did Person3 say?");  // Even so: the name check is no second opinion.
+    routerResult = {true, {}, {}};
+    Check(ask(), "route: none fixture");
+    work();
+    OllamaBotRandomChatter::Tick();
+    Check(answers == 1 && picked.empty() && g_queue.empty(), "route: none submits nobody");
+
+    // Every kind of failure: the bot the line names, else nobody
+    enum class Fault
+    {
+        Failure,
+        Throw,
+        Full,
+        Queued
+    };
+    for (auto const fault : {Fault::Failure, Fault::Throw, Fault::Full, Fault::Queued})
+        for (bool const named : {true, false})
+        {
+            fixture(named ? "Hold the door, person3!" : "Hold the door!");
+            routerResult.error = "bridge_unavailable";
+            throwRouter = fault == Fault::Throw;
+            if (fault == Fault::Full)
+            {
+                g_MaxQueueDepth = 1;
+                g_queue.emplace_back();
+            }
+            Check(ask(), "route: failure fixture");
+            if (fault == Fault::Full)
+            {
+                Check(g_queue.size() == 1 && !answers, "route: a full queue takes no route");
+                g_queue.clear();
+            }
+            else if (fault == Fault::Queued)
+            {
+                g_queue.front().route->request.deadline.steadyMs = 1;
+                OllamaBotRandomChatter::Tick();
+                Check(routerAsked.empty(), "route: no worker was free");
+            }
+            else
+                work();
+            OllamaBotRandomChatter::Tick();
+            Check(answers == 1 && submitted == (named ? 1u : 0u) && picked.size() == submitted &&
+                      (!named || picked[0] == Pick{44, "addressed"}),
+                  "route: a failure leaves only the named bot");
+        }
+
+    // A retired bridge drops the question, queued or posted
+    for (bool const posted : {false, true})
+    {
+        fixture();
+        Check(ask(), "route: retirement fixture");
+        if (posted)
+            work();
+        RetireBridgeWork();
+        Check(g_queue.empty() && g_done.empty() && !OllamaBridge::DispatchSlot::Used(),
+              "route: a retirement drops it with its slot");
+        Check(!ask() && g_queue.empty() && g_done.empty(), "route: no bridge, no question");
+        OllamaBotRandomChatter::Tick();
+        Check(!answers, "route: nobody is asked for afterwards");
+    }
+    fixture();
+    Check(ask(), "route: stale worker fixture");
+    ++g_bridgeGeneration;
+    work();
+    Check(routerAsked.empty() && g_done.empty(), "route: a worker posts nothing for a retired bridge");
+    AdapterFixture();
+}
+
 int main()
 {
     if (!InstallTestAbilities())  // LC3: the verbs and topics are the installed index's.
@@ -1850,6 +2002,7 @@ int main()
         StateTests();
         BindingTests();
         BotLineTests();
+        RouteTests();
         g_queue.clear();
         g_done.clear();
         Check(!OllamaBridge::DispatchSlot::Used(), "final no leaked slots");

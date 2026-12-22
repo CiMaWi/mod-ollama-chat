@@ -33,6 +33,7 @@
 #include <deque>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -40,10 +41,19 @@ namespace
 {
     using Clock = std::chrono::steady_clock;
 
+    // LC25b: a question to the router. Workers fill the result; only the world thread calls done.
+    struct RouteWork
+    {
+        OllamaBridge::RouteRequest request;
+        OllamaRouteDone done;
+        OllamaBridge::RouteResult result;
+    };
+
     struct Task
     {
         OllamaBridge::DispatchSlot bridgeSlot;
-        OllamaChatRequest request;
+        OllamaChatRequest request;       // Of a route only bridgeGeneration and bridgeSettings.
+        std::optional<RouteWork> route;  // Set: a route, no generation.
     };
 
     struct Completion
@@ -52,6 +62,7 @@ namespace
         OllamaBridge::WorldOutcome bridgeOutcome = OllamaBridge::WorldOutcome::Cancelled;
         bool bridgePrepared = false;
         OllamaChatRequest request;
+        std::optional<RouteWork> route;
         std::string       text;
         std::string secondText;  // LC10: the bridge reply's second chat message, empty for one message.
         Clock::time_point deliverAt;
@@ -123,8 +134,50 @@ OllamaBridge::WorldChannel g_bridgeChannel(g_bridgeWorld,
         return WorldOutcome::Unavailable;
     }
 
+    // Dropped when the bridge was retired meanwhile.
+    void Publish(Completion completion)
+    {
+        std::lock_guard<std::mutex> lock(g_doneMutex);
+        if (completion.request.bridgeGeneration == g_bridgeGeneration.load())
+            g_done.push_back(std::move(completion));
+    }
+
+    // Always publishes, so the name check runs when the router fails.
+    void PublishRoute(Task& task, OllamaBridge::RouteResult result)
+    {
+        Completion completion;
+        completion.bridgeSlot = std::move(task.bridgeSlot);
+        completion.request = std::move(task.request);
+        completion.route = std::move(task.route);
+        completion.route->result = std::move(result);
+        completion.deliverAt = Clock::now();
+        Publish(std::move(completion));
+    }
+
+    void RunRouteTask(Task& task)
+    {
+        if (task.request.bridgeGeneration != g_bridgeGeneration.load())
+            return;
+        OllamaBridge::RouteResult result;
+        try
+        {
+            result = QueryOllamaRoute(task.request.bridgeSettings, task.route->request);
+        }
+        catch (...)
+        {
+            result = {};
+            result.error = "bridge_unavailable";
+        }
+        PublishRoute(task, std::move(result));
+    }
+
 void RunBridgeTask(Task& task)
 {
+    if (task.route)
+    {
+        RunRouteTask(task);
+        return;
+    }
     Completion completion;
     completion.bridgeSlot = std::move(task.bridgeSlot);
     completion.request = std::move(task.request);
@@ -143,9 +196,7 @@ void RunBridgeTask(Task& task)
         completion.bridgeOutcome = OllamaBridge::WorldOutcome::Unavailable;
     }
     // No cleanup, expression, filter, typing or reloadable config reads on this worker path.
-    std::lock_guard<std::mutex> lock(g_doneMutex);
-    if (completion.request.bridgeGeneration == g_bridgeGeneration.load())
-        g_done.push_back(std::move(completion));
+    Publish(std::move(completion));
 }
 
     void WorkerLoop()
@@ -668,6 +719,79 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
     return true;
 }
 
+bool OllamaDispatch_Route(OllamaRouter::Ask ask, OllamaRouteDone done)
+{
+    using namespace OllamaBridge;
+    static uint64_t sequence = 0;  // World thread.
+    uint64_t const generation = g_bridgeGeneration.load();
+    std::string const epoch = g_bridgeWorld.Selected().epoch;
+    if (!generation || epoch.empty())
+        return false;
+    OllamaRouter::Bound(ask.listeners);
+    Task task;
+    task.bridgeSlot = DispatchSlot::Acquire();
+    task.request.bridgeGeneration = generation;
+    task.request.bridgeSettings = OllamaConfig_Snapshot();
+    task.route = RouteWork{{epoch, epoch + "-r" + std::to_string(++sequence),
+                            CaptureDeadline(Now(), OllamaRouter::BudgetMs), std::move(ask)},
+                           std::move(done),
+                           {}};
+    {
+        std::lock_guard<std::mutex> lock(g_queueMutex);
+        if (!g_running)
+            return false;
+        if (g_MaxQueueDepth > 0 && g_queue.size() >= g_MaxQueueDepth)
+        {
+            ++g_droppedQueueFull;
+            PublishRoute(task, {false, {}, "queue_full"});
+            return true;
+        }
+        g_queue.push_back(std::move(task));
+    }
+    g_queueCv.notify_one();
+    return true;
+}
+
+// A route still queued behind other work when its budget ends is answered by the name check now.
+static void ExpireQueuedRoutes()
+{
+    auto const now = OllamaBridge::Now();
+    std::lock_guard<std::mutex> lock(g_queueMutex);
+    for (auto it = g_queue.begin(); it != g_queue.end();)
+        if (it->route && OllamaBridge::Expired(it->route->request.deadline, now))
+        {
+            PublishRoute(*it, {false, {}, "queue_timeout"});
+            it = g_queue.erase(it);
+        }
+        else
+            ++it;
+}
+
+// World thread: the router's names, or the name check's when it failed.
+static void AnswerRoute(Completion& c)
+{
+    RouteWork& route = *c.route;
+    if (c.request.bridgeGeneration != g_bridgeGeneration.load())
+        return;
+    if (!route.result.ok)
+    {
+        RecordError("route: " + route.result.error);
+        LOG_DEBUG("module.ollamachat", "[Ollama Chat] Route {} failed ({}): the name check decides",
+                  route.request.requestId, route.result.error);
+        route.result.picks.clear();
+        if (uint64_t const named = OllamaRouter::NameCheck(route.request.ask.text, route.request.ask.listeners))
+            route.result.picks.push_back({named, std::string(OllamaRouter::Addressed)});
+    }
+    try
+    {
+        route.done(route.result.picks);
+    }
+    catch (std::exception const& e)
+    {
+        LOG_ERROR("module.ollamachat", "[Ollama Chat] Route answer exception: {}", e.what());
+    }
+}
+
 static void ActivateBridge()
 {
     g_bridgeGeneration = g_bridgeWorld.Generation();
@@ -753,6 +877,7 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
     // DS.14 (c), J6e-c: watches, post-map-join, at most every 500 ms and nothing at all while none exists.
     if (g_bridgeChannel.Watches().Due(OllamaBridge::Now()))
         ScanBridgeWatches();
+    ExpireQueuedRoutes();
     const auto now = Clock::now();
     LogBridgeCommands(now);
 
@@ -777,6 +902,10 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
         }
     }
 
+    for (Completion& c : due)
+        if (c.route)
+            AnswerRoute(c);
+    std::erase_if(due, [](Completion const& c) { return c.route.has_value(); });
     if (due.empty())
         return;
 

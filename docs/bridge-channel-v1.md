@@ -84,7 +84,7 @@ the log says `Bridge ability catalogue not sent` (error). Otherwise the log says
 N rows, hash H, B bytes.` (info). A `catalogue` query carries observable_group's exact keys and is route-bound
 like every query. Its result is the envelope plus `catalogue`: `hash` (FNV-1a 64 of playerbots' `CatalogueText`
 as 16 lowercase hex digits, compared as a string, never recomputed), `version` (the catalogue format, 1),
-`abilities` (what this module takes beyond the old wire, `["catalogue", "names", "steps"]` today; not hashed), `maxSteps` and
+`abilities` (what this module takes beyond the old wire, `["catalogue", "names", "steps", "facts", "past", "route"]` today; not hashed), `maxSteps` and
 `rows`. Each row has kind (act or topic), name, sentence, params (name, kind, sentence, choices), refusals (word,
 sentence), effect (`none` for every row since LC.36), done, state, event and limit. The answer is built once at install and stays under 24 KB of
 the 32768-byte response limit (selftested; 15187 bytes for the 29 rows of LC3); a later step pages it when the

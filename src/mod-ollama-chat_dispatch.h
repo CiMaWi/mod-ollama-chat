@@ -7,8 +7,10 @@
 #include "mod-ollama-chat_api.h"
 
 #include "ObjectGuid.h"
+#include <functional>
 #include <string>
 #include <cstdint>
+#include <vector>
 
 class Player;
 class Channel;
@@ -81,6 +83,14 @@ using OllamaBridgeObserver = bool (*)(OllamaBridge::WorldTicket const&, OllamaBr
 void OllamaDispatch_SetBridgeObserver(OllamaBridgeObserver observer);
 bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldScope const& scope,
                                  OllamaBridge::Context input, OllamaBridge::DispatchGuard guard, int64_t lifetimeMs);
+
+// LC25b, world thread: asks the router who reacts to a line, a starter or a bot's line, off the world thread. done runs
+// once, in a later OllamaDispatch_Update and at most about OllamaRouter::BudgetMs later, with the bots to submit: the
+// router's, or on any failure the one the text names. It must capture owned values only and look its players up again.
+// False when no bridge is selected; a reload or shutdown drops the request. In both cases done never runs, and no
+// request could be submitted either.
+using OllamaRouteDone = std::function<void(std::vector<OllamaRouter::Pick> const&)>;
+bool OllamaDispatch_Route(OllamaRouter::Ask ask, OllamaRouteDone done);
 
 // World-thread game adapter and bounded, audience-scoped conversation memory. No legacy memory is imported.
 bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const& ticket, OllamaBridge::DispatchGuard& guard);

@@ -15,9 +15,11 @@ struct Watch;
 bool BridgeHuman(Player* player);
 
 // World thread: a human's line to a bot (or a fired watch's wake) opens a bridge generation on the conversation's
-// binding; false when the bridge does not take it. The rest of the adapter is declared in mod-ollama-chat_dispatch.h.
+// binding; routeReason is the router's (LC25b), empty when it was not asked; false when the bridge does not take it.
+// The rest of the adapter is declared in mod-ollama-chat_dispatch.h.
 bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text, bool addressed,
-                  std::string const& scopeKey, OllamaBridge::Watch const* wake = nullptr);
+                  std::string const& scopeKey, OllamaBridge::Watch const* wake = nullptr,
+                  std::string const& routeReason = {});
 
 // World thread, LC29c: another bot's line to a bot, which the hearer (a human) hears in say, yell or their party: a
 // turn of speech only, unaddressed, with the speaking bot as the partner. How often is the caller's to ask first
