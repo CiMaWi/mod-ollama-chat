@@ -404,44 +404,29 @@ void ResultMapping()
                   "playerbots result maps one to one; unknown is failed, never applied");
         }
 
-    // DS.14: playerbots' reason for a refusal, in the bot's own words; no reason leaves the channel's cannot_now.
-    struct Reason
+    // LC36a: every refusal of playerbots reaches the step in playerbots' words, and the order, left unworded, takes its
+    // ending step's. None reads cannot_now.
+    for (unsigned value = 0; value <= static_cast<unsigned>(PlayerbotBridge::Refusal::QuestAbroad); ++value)
     {
-        PlayerbotBridge::Refusal in;
-        CommandRefusal out;
-    };
-    Reason const reasons[] = {{PlayerbotBridge::Refusal::None, CommandRefusal::None},
-                              {PlayerbotBridge::Refusal::Dead, CommandRefusal::Dead},
-                              {PlayerbotBridge::Refusal::Battleground, CommandRefusal::Battleground},
-                              {PlayerbotBridge::Refusal::Travelling, CommandRefusal::Travelling},
-                              {PlayerbotBridge::Refusal::NotWithYou, CommandRefusal::NotWithYou},
-                              {PlayerbotBridge::Refusal::TooFar, CommandRefusal::TooFar},
-                              {PlayerbotBridge::Refusal::NotInGroup, CommandRefusal::NotInGroup},
-                              {PlayerbotBridge::Refusal::Unreachable, CommandRefusal::Unreachable},
-                              {PlayerbotBridge::Refusal::TargetNotVisible, CommandRefusal::TargetNotVisible},
-                              {PlayerbotBridge::Refusal::NoTarget, CommandRefusal::NoTarget},
-                              {PlayerbotBridge::Refusal::CannotNow, CommandRefusal::CannotNow},
-                              {PlayerbotBridge::Refusal::NotPlanner, CommandRefusal::NotPlanner},
-                              {PlayerbotBridge::Refusal::GoalHeld, CommandRefusal::GoalHeld},
-                              {PlayerbotBridge::Refusal::UnknownPlace, CommandRefusal::UnknownPlace},
-                              {PlayerbotBridge::Refusal::NoRoute, CommandRefusal::NoRoute},
-                              {PlayerbotBridge::Refusal::NoSuchQuest, CommandRefusal::NoSuchQuest},
-                              {PlayerbotBridge::Refusal::NothingHere, CommandRefusal::NothingHere},
-                              {PlayerbotBridge::Refusal::AlreadyThere, CommandRefusal::AlreadyThere},
-                              {PlayerbotBridge::Refusal::UnknownName, CommandRefusal::UnknownName},
-                              {static_cast<PlayerbotBridge::Refusal>(99), CommandRefusal::None}};
-    for (Reason const& reason : reasons)
-    {
+        auto const why = static_cast<PlayerbotBridge::Refusal>(value);
+        auto const cannot = DescribeRefusal(CommandRefusal::CannotNow);
+        bool const none = why == PlayerbotBridge::Refusal::None;
         {
             Env env;
-            PlayerbotBridge::pb.stepOutcomes = {{PlayerbotBridge::Result::Rejected, reason.in}};
-            Check(env.Run(ValidCmd(Intent::Follow)) == EffectResult::Rejected && env.why == reason.out,
-                  "each playerbots refusal reason maps to its own words; none or an unknown one stays unworded");
+            PlayerbotBridge::pb.stepOutcomes = {{PlayerbotBridge::Result::Rejected, why}};
+            PlayerbotBridge::pb.wordsFor = PlayerbotBridge::Refusal::None;
+            Check(env.Run(ValidCmd(Intent::Follow)) == EffectResult::Rejected && env.why == CommandRefusal::None &&
+                      env.ran.size() == 1 && env.ran[0].outcome == ChannelOutcome::Rejected &&
+                      env.ran[0].reason == (none ? cannot.code : "pb_word") &&
+                      env.ran[0].reasonText == (none ? cannot.text : "A playerbots sentence.") &&
+                      PlayerbotBridge::pb.wordsFor == why,
+                  "each playerbots refusal keeps playerbots' word and sentence");
         }
         {
             Env env;
-            PlayerbotBridge::pb.stepOutcomes = {{PlayerbotBridge::Result::Applied, reason.in}};
-            Check(env.Run(ValidCmd(Intent::Follow)) == EffectResult::Applied && env.why == CommandRefusal::None,
+            PlayerbotBridge::pb.stepOutcomes = {{PlayerbotBridge::Result::Applied, why}};
+            Check(env.Run(ValidCmd(Intent::Follow)) == EffectResult::Applied && env.why == CommandRefusal::None &&
+                      env.ran.size() == 1 && env.ran[0].reason.empty(),
                   "a reason is read only from a refusal");
         }
     }
@@ -523,7 +508,7 @@ void SteppedOrders()
         auto heal = Step(Intent::FocusHealing);
         heal.targetName = "Brother Paxton";
         Check(env.Run(Steps({Step(Intent::Stay), Step(Intent::Follow), heal})) == EffectResult::Rejected &&
-                  env.why == CommandRefusal::UnknownName && pb.steps.size() == 3,
+                  env.why == CommandRefusal::None && pb.steps.size() == 3,
               "a refused step ends the order");
         Check(env.ran.size() == 2 && env.ran[0].outcome == ChannelOutcome::Applied &&
                   env.ran[1].outcome == ChannelOutcome::Rejected && env.ran[1].reason == "pb_word" &&

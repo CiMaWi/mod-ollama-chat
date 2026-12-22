@@ -32,73 +32,6 @@ public:
     std::vector<ChannelStepResult> Steps() const override { return _steps; }
 
 private:
-    // DS.14: playerbots' reason for a Rejected order, in the bot's own words. None (no reason given) is worded
-    // cannot_now by the channel.
-    static CommandRefusal OrderRefusal(PlayerbotBridge::Refusal reason)
-    {
-        switch (reason)
-        {
-            case PlayerbotBridge::Refusal::Dead:
-                return CommandRefusal::Dead;
-            case PlayerbotBridge::Refusal::Battleground:
-                return CommandRefusal::Battleground;
-            case PlayerbotBridge::Refusal::Travelling:
-                return CommandRefusal::Travelling;
-            case PlayerbotBridge::Refusal::NotWithYou:
-                return CommandRefusal::NotWithYou;
-            case PlayerbotBridge::Refusal::TooFar:
-                return CommandRefusal::TooFar;
-            case PlayerbotBridge::Refusal::NotInGroup:
-                return CommandRefusal::NotInGroup;
-            case PlayerbotBridge::Refusal::Unreachable:
-                return CommandRefusal::Unreachable;
-            case PlayerbotBridge::Refusal::TargetNotVisible:
-                return CommandRefusal::TargetNotVisible;
-            case PlayerbotBridge::Refusal::NoTarget:
-                return CommandRefusal::NoTarget;
-            case PlayerbotBridge::Refusal::CannotNow:
-                return CommandRefusal::CannotNow;
-            case PlayerbotBridge::Refusal::NotPlanner:
-                return CommandRefusal::NotPlanner;
-            case PlayerbotBridge::Refusal::GoalHeld:
-                return CommandRefusal::GoalHeld;
-            case PlayerbotBridge::Refusal::UnknownPlace:
-                return CommandRefusal::UnknownPlace;
-            case PlayerbotBridge::Refusal::NoRoute:
-                return CommandRefusal::NoRoute;
-            case PlayerbotBridge::Refusal::NoSuchQuest:
-                return CommandRefusal::NoSuchQuest;
-            case PlayerbotBridge::Refusal::NothingHere:
-                return CommandRefusal::NothingHere;
-            case PlayerbotBridge::Refusal::AlreadyThere:
-                return CommandRefusal::AlreadyThere;
-            case PlayerbotBridge::Refusal::UnknownName:
-                return CommandRefusal::UnknownName;
-            // Groups-2 (GR16-GR20): only table rows give these, and a row's refusal reaches the wire in its table's
-            // words (StepResult); an order that gave one would be worded cannot_now.
-            case PlayerbotBridge::Refusal::NoWish:
-            case PlayerbotBridge::Refusal::GroupFull:
-            case PlayerbotBridge::Refusal::Busy:
-            case PlayerbotBridge::Refusal::LevelApart:
-            case PlayerbotBridge::Refusal::NoGain:
-            case PlayerbotBridge::Refusal::Stranger:
-            case PlayerbotBridge::Refusal::Over:
-            case PlayerbotBridge::Refusal::NoOffer:
-            case PlayerbotBridge::Refusal::NoCompany:
-            // LC33, accept_quest's
-            case PlayerbotBridge::Refusal::QuestGrey:
-            case PlayerbotBridge::Refusal::QuestRepeats:
-            case PlayerbotBridge::Refusal::QuestHolidayOver:
-            case PlayerbotBridge::Refusal::QuestGivenUp:
-            case PlayerbotBridge::Refusal::QuestImpossible:
-            case PlayerbotBridge::Refusal::QuestOutranked:
-            case PlayerbotBridge::Refusal::QuestAbroad:
-            case PlayerbotBridge::Refusal::None:
-                break;
-        }
-        return CommandRefusal::None;
-    }
-
     // LC3: a step's outcome in the words of playerbots' table (the catalogue's); a refusal without a reason, an
     // unavailable verb and a failure in the module's (DescribeRefusal).
     static ChannelStepResult StepResult(PlayerbotBridge::StepOutcome const& step)
@@ -176,7 +109,7 @@ private:
         switch (result)
         {
             case PlayerbotBridge::Result::Rejected:
-                why = outcomes.empty() ? CommandRefusal::None : OrderRefusal(outcomes.back().Why);
+                // The order takes its ending step's words; before any step ran it reads cannot_now.
                 return EffectResult::Rejected;
             case PlayerbotBridge::Result::Unavailable:
                 why = CommandRefusal::Unavailable;

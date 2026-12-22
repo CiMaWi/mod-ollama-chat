@@ -226,11 +226,11 @@ void ActCodes()
           "the order keeps its issuer, bot and id");
 }
 
-// J5e and DS.13: every refusal names a short code and a plain sentence the bot can say; DS.14 adds five.
+// J5e and DS.13: every refusal of the module names a short code and a plain sentence the bot can say.
 void RefusalWords()
 {
     std::set<std::string> codes;
-    for (unsigned value = 1; value <= static_cast<unsigned>(CommandRefusal::UnknownName); ++value)
+    for (unsigned value = 1; value <= static_cast<unsigned>(CommandRefusal::Failed); ++value)
     {
         auto const words = DescribeRefusal(static_cast<CommandRefusal>(value));
         std::string const code = words.code;
@@ -254,29 +254,6 @@ void RefusalWords()
         auto const words = DescribeRefusal(refusal);
         return std::string(words.code) == code && std::string(words.text) == text;
     };
-    Check(said(CommandRefusal::Dead, "dead", "You are dead."), "dead sentence");
-    Check(said(CommandRefusal::Battleground, "battleground", "You are in a battleground, where this cannot be done."),
-          "battleground sentence");
-    Check(said(CommandRefusal::Travelling, "travelling", "You are in flight; this cannot be done until you land."),
-          "travelling sentence");
-    Check(said(CommandRefusal::NotWithYou, "not_with_you", "The one who asked is not the one you follow."),
-          "not_with_you sentence");
-    Check(said(CommandRefusal::TooFar, "too_far", "The one who asked is too far away."), "too_far sentence");
-    // WT18b: the planner's refusals of a goal verb.
-    Check(said(CommandRefusal::NotPlanner, "not_planner", "Your plans are not yours to change right now."),
-          "not_planner sentence");
-    Check(said(CommandRefusal::GoalHeld, "goal_held", "Your group holds to a goal, and you with it."),
-          "goal_held sentence");
-    Check(said(CommandRefusal::UnknownPlace, "unknown_place", "You do not know that place."), "unknown_place sentence");
-    Check(said(CommandRefusal::NoRoute, "no_route", "You know no way there."), "no_route sentence");
-    Check(said(CommandRefusal::NoSuchQuest, "no_such_quest", "That quest is not in your quest log."),
-          "no_such_quest sentence");
-    Check(said(CommandRefusal::NothingHere, "nothing_here", "There is nothing for you to do here."),
-          "nothing_here sentence");
-    Check(said(CommandRefusal::AlreadyThere, "already_there", "You are already there."), "already_there sentence");
-    // LC3: playerbots' sentence for a name it does not know (a named order).
-    Check(said(CommandRefusal::UnknownName, "unknown_name", "You know nothing by that name."),
-          "unknown_name sentence");
     Check(said(CommandRefusal::Failed, "failed", "You tried, but it did not work."), "failed sentence");
 }
 
