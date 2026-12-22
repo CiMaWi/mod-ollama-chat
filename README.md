@@ -82,11 +82,11 @@ Cause turns need the bridge's API engine (the subscription engine refuses them).
 
 ## Stored data
 
-The direct path's tables (`mod_ollama_chat_personality`, `mod_ollama_chat_personality_templates`,
-`mod_ollama_chat_history`, `mod_ollama_chat_bot_player_sentiments`, `mod_ollama_chat_memories`,
-`mod_ollama_chat_relationships`) and the roleplay voices' `mod_ollama_chat_voice` keep their SQL files and rows, but
-nothing reads or writes them any more. The persona card table is dropped by
-`data/sql/characters/updates/2026_11_18_drop_persona_cards.sql`.
+The module reads and writes no table and keeps no rows of a character. The direct path's tables
+(`mod_ollama_chat_personality`, `mod_ollama_chat_personality_templates`, `mod_ollama_chat_history`,
+`mod_ollama_chat_bot_player_sentiments`, `mod_ollama_chat_memories`, `mod_ollama_chat_relationships`) and the roleplay
+voices' `mod_ollama_chat_voice` keep their SQL files and rows, but nothing touches them any more. The persona card table
+is dropped by `data/sql/characters/updates/2026_11_18_drop_persona_cards.sql`.
 
 ## License
 
