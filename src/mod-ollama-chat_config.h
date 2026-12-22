@@ -20,15 +20,6 @@ extern float      g_SayDistance;
 extern float      g_YellDistance;
 
 // --------------------------------------------
-// Bot/Player Chatter Probability & Limits
-// --------------------------------------------
-// Per-channel-type reply chances
-extern uint32_t   g_PlayerReplyChance_Say;
-extern uint32_t   g_PlayerReplyChance_Party;
-
-extern uint32_t   g_MaxBotsToPick;
-
-// --------------------------------------------
 // Bridge link
 // --------------------------------------------
 
@@ -57,13 +48,6 @@ extern uint32_t g_MaxReplyLength;
 extern uint8_t  g_MaxChainDepth;
 extern uint32_t g_BotCooldownSeconds;
 extern uint32_t g_ScopeCooldownSeconds;
-// Party/raid groups at or below this many members count as direct address,
-// so a bot answering a person in them is not held back by the ambient
-// pacing cooldowns. 0 disables the group case entirely.
-extern uint32_t g_DirectAddressGroupSize;
-// Reply chance used instead of the ambient per-channel chance when the line
-// is aimed at this bot.
-extern uint32_t g_DirectAddressReplyChance;
 extern uint32_t g_ScopeMessagesPerMinute;
 extern uint32_t g_GlobalMessagesPerMinute;
 extern uint32_t g_BotHistorySize;

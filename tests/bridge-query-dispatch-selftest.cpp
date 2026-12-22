@@ -90,6 +90,9 @@ struct Player : Unit
     uint32_t GetZoneId() const { return 12; }
     bool InBattleground() const { return false; }
     bool InArena() const { return false; }
+    bool combat = false;
+    bool IsInCombat() const { return combat; }
+    float GetDistance(Player* other) const { return other->distance; }
     Guild* GetGuild() const { return nullptr; }
     uint32_t GetGuildId() const { return 0; }
 };

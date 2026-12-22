@@ -172,6 +172,31 @@ inline std::optional<std::vector<Pick>> Apply(std::vector<std::pair<std::string,
     }
     return picks;
 }
+
+// The conversation scopes (governor keys) with a person's line whose router answer is still out. World thread.
+class Waiting
+{
+public:
+    uint64_t Add(std::string scopeKey)
+    {
+        _lines.emplace_back(++_last, std::move(scopeKey));
+        return _last;
+    }
+    void Done(uint64_t id)
+    {
+        std::erase_if(_lines, [id](auto const& line) { return line.first == id; });
+    }
+    bool Has(std::string_view scopeKey) const
+    {
+        return std::any_of(_lines.begin(), _lines.end(),
+                           [scopeKey](auto const& line) { return line.second == scopeKey; });
+    }
+    void Clear() { _lines.clear(); }
+
+private:
+    uint64_t _last = 0;
+    std::vector<std::pair<uint64_t, std::string>> _lines;
+};
 }  // namespace OllamaRouter
 
 #endif  // MOD_OLLAMA_CHAT_ROUTER_H

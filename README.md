@@ -21,8 +21,9 @@ reference only.
 - **Bridge only.** `OllamaChat.Enable` switches the bridge path on. An enabled module without valid bridge settings
   (`OllamaChat.Bridge.Instance`, `Endpoint`, `Token`) is idle: it logs one line at config load, listens on no port,
   starts no workers and generates nothing. The wire format is `docs/bridge-channel-v1.md`.
-- **Replies to people.** When a player speaks in say, yell, party or a whisper, eligible bots may answer (say and yell
-  only when a bot is addressed); the reply chances, distances and the conversation governor decide who and how often.
+- **Replies to people.** When a player speaks in say, yell, party or a whisper, a bot answers that the line is meant
+  for: a whisper's receiver, the bot it names, the party's only bot in hearing. For any other party line the bridge's
+  router names who answers, if anybody; without its answer nobody does. Any other say or yell gets no answer.
 - **Embodiment.** Bots face whoever they answer, and mirror or counter emotes aimed at them (no bridge call).
 - **Roleplay voice.** Race and class voices and faction attitude shape the bridge's voice instruction.
 

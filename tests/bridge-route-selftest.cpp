@@ -94,6 +94,20 @@ void BoundTests()
           "the last spoken with first, then the nearest, at most twelve");
 }
 
+void WaitingTests()
+{
+    OllamaRouter::Waiting waiting;
+    uint64_t const first = waiting.Add("Party#z7");
+    uint64_t const second = waiting.Add("Party#z7");
+    waiting.Add("Party#z8");
+    waiting.Done(first);
+    Check(waiting.Has("Party#z7") && waiting.Has("Party#z8"), "a scope waits until its last line is answered");
+    waiting.Done(second);
+    Check(!waiting.Has("Party#z7") && waiting.Has("Party#z8"), "and no longer; another scope still does");
+    waiting.Clear();
+    Check(!waiting.Has("Party#z8"), "nothing waits after a reset");
+}
+
 OllamaBridge::Settings Settings()
 {
     return {"fixture-main", "fixture-a", "http://127.0.0.1:47800", "synthetic-not-a-real-link-token"};
@@ -306,6 +320,7 @@ int main()
         ChoiceTests();
         NameTests();
         BoundTests();
+        WaitingTests();
         BuildTests();
         AnswerTests();
         PostTests();

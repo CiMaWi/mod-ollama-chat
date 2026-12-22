@@ -23,7 +23,6 @@ enum ChatChannelSourceLocal
 
 extern const char* ChatChannelSourceLocalStr[];
 
-std::string rtrim(const std::string& s);
 ChatChannelSourceLocal GetChannelSourceLocal(uint32_t type);
 
 class PlayerBotChatHandler : public PlayerScript

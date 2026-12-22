@@ -13,15 +13,6 @@ float      g_SayDistance       = 30.0f;
 float      g_YellDistance      = 100.0f;
 
 // --------------------------------------------
-// Bot/Player Chatter Probability & Limits
-// --------------------------------------------
-// Per-channel-type reply chances
-uint32_t   g_PlayerReplyChance_Say     = 90;
-uint32_t   g_PlayerReplyChance_Party   = 90;
-
-uint32_t   g_MaxBotsToPick     = 2;
-
-// --------------------------------------------
 // Bridge link
 // --------------------------------------------
 OllamaBridge::Settings g_OllamaBridgeSettings;
@@ -49,8 +40,6 @@ uint32_t g_MaxReplyLength                = 240;
 uint8_t  g_MaxChainDepth                 = 2;
 uint32_t g_BotCooldownSeconds            = 45;
 uint32_t g_ScopeCooldownSeconds          = 15;
-uint32_t g_DirectAddressGroupSize        = 5;
-uint32_t g_DirectAddressReplyChance      = 95;
 uint32_t g_ScopeMessagesPerMinute        = 8;
 uint32_t g_GlobalMessagesPerMinute       = 40;
 uint32_t g_BotHistorySize                = 12;
@@ -103,12 +92,6 @@ void LoadOllamaChatConfig()
 {
     g_SayDistance                     = sConfigMgr->GetOption<float>("OllamaChat.SayDistance", 30.0f);
     g_YellDistance                    = sConfigMgr->GetOption<float>("OllamaChat.YellDistance", 100.0f);
-    
-    // Load per-channel-type reply chances
-    g_PlayerReplyChance_Say           = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Say", 90);
-    g_PlayerReplyChance_Party         = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Party", 90);
-    
-    g_MaxBotsToPick                   = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxBotsToPick", 2);
 
     g_OllamaBridgeSettings.instance = sConfigMgr->GetOption<std::string>("OllamaChat.Bridge.Instance", "");
     g_OllamaBridgeSettings.provider = "claude";  // The wire's provider field: the one bridge there is.
@@ -132,8 +115,6 @@ void LoadOllamaChatConfig()
     g_MaxChainDepth                   = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.MaxChainDepth", 2));
     g_BotCooldownSeconds              = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.PerBotSeconds", 45);
     g_ScopeCooldownSeconds            = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.PerScopeSeconds", 15);
-    g_DirectAddressGroupSize          = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.DirectAddressGroupSize", 5);
-    g_DirectAddressReplyChance        = sConfigMgr->GetOption<uint32_t>("OllamaChat.DirectAddressReplyChance", 95);
     g_ScopeMessagesPerMinute          = sConfigMgr->GetOption<uint32_t>("OllamaChat.RateLimit.ScopePerMinute", 8);
     g_GlobalMessagesPerMinute         = sConfigMgr->GetOption<uint32_t>("OllamaChat.RateLimit.GlobalPerMinute", 40);
     g_BotHistorySize                  = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.BotHistorySize", 12);

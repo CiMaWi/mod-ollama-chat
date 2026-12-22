@@ -50,15 +50,6 @@
             "success": "PASS \\d+ production channel checks"
         },
         {
-            "file": "bridge-combat-filter-selftest.cpp",
-            "includes": [
-                "src",
-                "../mod-playerbots/src/Bot",
-                "deps"
-            ],
-            "success": "PASS \\d+ combat filter checks"
-        },
-        {
             "file": "bridge-command-dispatch-selftest.cpp",
             "includes": [
                 "src",

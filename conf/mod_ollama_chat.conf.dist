@@ -71,27 +71,16 @@ OllamaChat.Bridge.ChannelPort = 18732
 # GENERAL CHATTER / RESPONSE LOGIC
 # --------------------------------------------
 
-# OllamaChat.PlayerReplyChance.Say
-#     Description: The percent chance (0-100) that an eligible bot replies to a player in Say/Yell channels.
-#     Default:     90
-OllamaChat.PlayerReplyChance.Say = 90
-
-# OllamaChat.PlayerReplyChance.Party
-#     Description: The percent chance (0-100) that an eligible bot replies to a player in party chat.
-#     Default:     90
-OllamaChat.PlayerReplyChance.Party = 90
-
 # OllamaChat.EnableWhisperReplies
 #     Description: Enable or disable bot responses to whisper messages.
 #                  When set to 0 (false), bots will not reply to any whispers.
-#                  When set to 1 (true), bots will reply to whispers based on normal reply chances.
+#                  When set to 1 (true), a whispered bot always answers.
 #     Default:     0 (false)
 #
-#        A whisper is direct address, so when this is on the bot ALWAYS
-#        answers. It is not subject to PlayerReplyChance.* (it used to borrow
-#        PlayerReplyChance.Say, so lowering that randomly swallowed whispers
-#        and setting it to 0 silenced them entirely). Only the server-wide
-#        RateLimit.GlobalPerMinute ceiling can refuse it, before the model.
+#        Who answers the other lines: the bot a line names; in a party the
+#        only bot that hears it, or those the bridge's router names. Only the
+#        server-wide RateLimit.GlobalPerMinute ceiling can refuse a line,
+#        before the model.
 OllamaChat.EnableWhisperReplies = 0
 
 # OllamaChat.StarterTurns
@@ -109,11 +98,6 @@ OllamaChat.EnableWhisperReplies = 0
 #                  Cause turns need the bridge's API engine; the subscription engine refuses them.
 #     Default:     2
 OllamaChat.StarterTurns = 2
-
-# OllamaChat.MaxBotsToPick
-#     Description: The maximum number of bots that can be randomly selected to reply when no bot name is explicitly mentioned.
-#     Default:     2
-OllamaChat.MaxBotsToPick = 2
 
 # OllamaChat.SayDistance
 #     Description: The maximum distance (in game units) a bot must be within to reply on a Say message.
@@ -144,7 +128,7 @@ OllamaChat.DisableForGuild = 0
 OllamaChat.DisableForParty = 0
 
 # OllamaChat.DisableRepliesInCombat
-#     Description: If true, bots will not reply when in combat.
+#     Description: If true, a bot in combat does not react to an emote. A player's line always reaches it.
 #     Default:     1
 OllamaChat.DisableRepliesInCombat = 1
 
@@ -241,29 +225,6 @@ OllamaChat.Cooldown.PerBotSeconds = 45
 #        Applies to no line; see PerBotSeconds.
 #        Default: 15
 OllamaChat.Cooldown.PerScopeSeconds = 15
-
-#    OllamaChat.Cooldown.DirectAddressGroupSize
-#        Party chat from a real player counts as "direct address" when
-#        the group has this many members or fewer: the bot replies at
-#        DirectAddressReplyChance. A five-person party is a conversation; a
-#        25-man raid is a crowd.
-#
-#        Whispers and messages that name the bot are always direct address,
-#        whatever this is set to. Set to 0 to disable the group case.
-#        Default: 5
-OllamaChat.Cooldown.DirectAddressGroupSize = 5
-
-#    OllamaChat.DirectAddressReplyChance
-#        Reply chance used instead of the per-channel PlayerReplyChance when the
-#        line is aimed at this bot -- whispered, naming it, or said in a small
-#        party. A bot spoken to does not go 50/50 on whether to answer.
-#
-#        Never lowers a channel chance that is already higher. Set to 0 to turn
-#        the boost off and use the ambient per-channel chance everywhere; note
-#        that 0 also restores the old behaviour where a channel set to 0%
-#        ignores a bot being addressed by name.
-#        Default: 95
-OllamaChat.DirectAddressReplyChance = 95
 
 #    OllamaChat.RateLimit.ScopePerMinute
 #        Applies to no line; see Cooldown.PerBotSeconds.

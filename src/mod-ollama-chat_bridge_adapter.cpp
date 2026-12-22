@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -30,6 +31,7 @@
 #include "mod-ollama-chat_config.h"
 #include "mod-ollama-chat_dispatch.h"
 #include "mod-ollama-chat_governor.h"
+#include "mod-ollama-chat_router.h"
 #include "mod-ollama-chat_world.h"
 
 // Helper function to format class name for any player
@@ -528,6 +530,89 @@ enum class Refused : uint8_t
     Ceiling   // the server's lines per minute are used up; the caller counts it
 };
 
+OllamaBridge::DispatchSource OriginOf(ChatChannelSourceLocal source)
+{
+    using OllamaBridge::DispatchSource;
+    switch (source)
+    {
+        case SRC_WHISPER_LOCAL:
+            return DispatchSource::Whisper;
+        case SRC_PARTY_LOCAL:
+            return DispatchSource::Party;
+        case SRC_SAY_LOCAL:
+            return DispatchSource::Say;
+        case SRC_YELL_LOCAL:
+            return DispatchSource::Yell;
+        default:
+            return DispatchSource::Unsupported;
+    }
+}
+
+// J5e: why a bot that heard a line cannot answer it, once per bot, channel and reason a minute (log only).
+void LogDrop(Player* bot, OllamaBridge::DispatchSource origin, char const* why)
+{
+    using OllamaBridge::DispatchSource;
+    using DropClock = std::chrono::steady_clock;
+    static std::unordered_map<std::string, DropClock::time_point> nextDropLog;
+    auto const now = DropClock::now();
+    std::string_view const reason = why ? why : "unknown";
+    std::string_view const channel = origin == DispatchSource::Whisper ? "whisper"
+                                     : origin == DispatchSource::Party ? "party"
+                                     : origin == DispatchSource::Say   ? "say"
+                                                                       : "yell";
+    // The channel is part of the key, so it is used even where logging compiles to nothing.
+    std::string key = std::to_string(bot->GetGUID().GetRawValue());
+    key.append(":").append(channel).append(":").append(reason);
+    auto const it = nextDropLog.find(key);
+    if (it != nextDropLog.end() && now < it->second)
+        return;
+
+    if (nextDropLog.size() >= 256)
+        nextDropLog.clear();
+    nextDropLog[key] = now + std::chrono::seconds(60);
+    LOG_INFO("module.ollamachat", "Bridge reply dropped: bot {} channel {} reason {}", bot->GetName(), channel, reason);
+}
+
+// LC25b: the bot as the router sees it; none when it could not answer the speaker here (BridgeCapture).
+std::optional<OllamaRouter::Listener> ReadListener(Player* bot, Player* speaker, ChatChannelSourceLocal source)
+{
+    using namespace OllamaBridge;
+    uint64_t const botGuid = bot->GetGUID().GetRawValue();
+    uint64_t const speakerGuid = speaker->GetGUID().GetRawValue();
+    DispatchSource const origin = OriginOf(source);
+    BindingCapture view;
+    char const* why = nullptr;
+    if (!BridgeCapture(botGuid, speakerGuid, origin, view, &why))
+    {
+        LogDrop(bot, origin, why);
+        return std::nullopt;
+    }
+
+    OllamaRouter::Listener listener;
+    listener.guid = botGuid;
+    listener.name = bot->GetName();
+    listener.people = FormatPlayerRace(bot->getRace());
+    listener.calling = FormatPlayerClass(bot->getClass());
+    PlayerbotBridge::BotPersonality traits;
+    if (PlayerbotBridge::ReadBotPersonality(bot->GetGUID(), traits))
+        listener.traits = std::move(traits.words);
+    listener.isBusy = bot->IsInCombat();
+    listener.isNear = BridgeVisible(bot, speaker, g_SayDistance);
+    listener.distance = bot->GetDistance(speaker);
+    // Every turn renews its binding's idle deadline by MaxLifetimeMs, so that tells when the two last spoke.
+    auto const now = Now();
+    for (BridgeBinding const& binding : g_bridgeBindings)
+    {
+        auto const& guard = binding.view.guard;
+        if (guard.scope.botGuid != botGuid || guard.speakerGuid != speakerGuid)
+            continue;
+
+        listener.lastSpokenMs = std::max(listener.lastSpokenMs, binding.idleUntil.steadyMs - MaxLifetimeMs);
+        listener.isBusy = listener.isBusy || OllamaDispatch_BridgeWorld().PendingFor(guard.scope, now);
+    }
+    return listener;
+}
+
 // A human's line (text), a wake (text and wake), a starter's cause turn (cause, GR21) or another bot's line (text and
 // hearer, LC29c) on the conversation's binding; the last two are not addressed and speech only. opened: the turn's
 // scope when it was submitted.
@@ -538,24 +623,9 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
 {
     using namespace OllamaBridge;
     uint64_t const hearerGuid = hearer ? hearer->GetGUID().GetRawValue() : 0;
-    DispatchSource origin = DispatchSource::Unsupported;
-    switch (source)
-    {
-        case SRC_WHISPER_LOCAL:
-            origin = DispatchSource::Whisper;
-            break;
-        case SRC_PARTY_LOCAL:
-            origin = DispatchSource::Party;
-            break;
-        case SRC_SAY_LOCAL:
-            origin = DispatchSource::Say;
-            break;
-        case SRC_YELL_LOCAL:
-            origin = DispatchSource::Yell;
-            break;
-        default:
-            return false;
-    }
+    DispatchSource const origin = OriginOf(source);
+    if (origin == DispatchSource::Unsupported)
+        return false;
     std::string const& line = cause.empty() ? text : cause;
     if (line.empty() || line.size() > MaxTextBytes || (!cause.empty() && (!text.empty() || wake)) ||
         (hearer && (addressed || wake || !cause.empty())) ||
@@ -569,26 +639,7 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     {
         if (refused && !cause.empty() && why && std::string_view(why) == "out_of_range")
             *refused = Refused::Range;
-        // J5e: a reply dropped after selection logs why, once per bot, channel and reason a minute (log only).
-        using DropClock = std::chrono::steady_clock;
-        static std::unordered_map<std::string, DropClock::time_point> nextDropLog;
-        auto const now = DropClock::now();
-        std::string_view const reason = why ? why : "unknown";
-        std::string_view const channel = origin == DispatchSource::Whisper ? "whisper"
-                                         : origin == DispatchSource::Party ? "party"
-                                         : origin == DispatchSource::Say   ? "say"
-                                                                           : "yell";
-        // The channel is part of the key, so it is used even where logging compiles to nothing.
-        std::string key = std::to_string(bot->GetGUID().GetRawValue());
-        key.append(":").append(channel).append(":").append(reason);
-        auto const it = nextDropLog.find(key);
-        if (it != nextDropLog.end() && now < it->second)
-            return false;
-        if (nextDropLog.size() >= 256)
-            nextDropLog.clear();
-        nextDropLog[key] = now + std::chrono::seconds(60);
-        LOG_INFO("module.ollamachat", "Bridge reply dropped: bot {} channel {} reason {}", bot->GetName(), channel,
-                 reason);
+        LogDrop(bot, origin, why);
         return false;
     }
     // J6e-c: a wake continues the conversation its watch was armed in, or nothing.
@@ -686,6 +737,7 @@ OllamaStarters::Reader g_starterReader;
 std::vector<OllamaBridge::WorldScope> g_causeTurns;
 // LC28b: the scopes of persons' lines not yet answered, by the module's conversation scope key
 std::vector<std::pair<std::string, OllamaBridge::WorldScope>> g_personLines;
+OllamaRouter::Waiting g_routedLines;  // LC25b: those before them, while the router decides who answers
 
 void ForgetAnsweredLines(OllamaBridge::Clock now)
 {
@@ -751,6 +803,59 @@ bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, s
     return true;
 }
 
+void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, std::string const& text,
+                 std::vector<Player*> const& bots)
+{
+    using OllamaRouter::Where;
+    Where const where = source == SRC_WHISPER_LOCAL ? Where::Whisper
+                        : source == SRC_PARTY_LOCAL ? Where::Party
+                                                    : Where::Nearby;
+    std::vector<OllamaRouter::Listener> listeners;
+    for (Player* bot : bots)
+    {
+        // Until LC27 only a named bot answers a say or yell, so a crowd's others need no reading.
+        if (where == Where::Nearby && OllamaRouter::NameAt(text, bot->GetName()) == std::string_view::npos)
+            continue;
+
+        if (auto listener = ReadListener(bot, speaker, source))
+            listeners.push_back(std::move(*listener));
+    }
+
+    std::string const scopeKey = BridgeWakeScopeKey(speaker, source);
+    OllamaRouter::Choice const choice = OllamaRouter::Choose(where, text, listeners);
+    if (choice.direct)
+    {
+        if (Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(choice.direct)))
+            BridgeSubmit(bot, speaker, source, text, true, scopeKey);
+        return;
+    }
+    if (!choice.route)
+        return;
+
+    uint64_t const speakerGuid = speaker->GetGUID().GetRawValue();
+    OllamaRouter::Ask ask;
+    ask.where = where;
+    ask.controllerGuid = ask.speakerGuid = speakerGuid;
+    ask.speakerName = speaker->GetName();
+    ask.text = text;
+    ask.listeners = std::move(listeners);
+    uint64_t const waiting = g_routedLines.Add(scopeKey);
+    auto const done = [waiting, speakerGuid, source, text, scopeKey](std::vector<OllamaRouter::Pick> const& picks)
+    {
+        g_routedLines.Done(waiting);
+        for (OllamaRouter::Pick const& pick : picks)
+        {
+            Player* speaker = ObjectAccessor::FindConnectedPlayer(ObjectGuid(speakerGuid));
+            Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(pick.guid));
+            if (speaker && bot)
+                BridgeSubmit(bot, speaker, source, text, pick.reason == OllamaRouter::Addressed, scopeKey, nullptr,
+                             pick.reason);
+        }
+    };
+    if (!OllamaDispatch_Route(std::move(ask), done))
+        g_routedLines.Done(waiting);
+}
+
 bool BridgeBotLine(Player* bot, Player* speaker, Player* hearer, ChatChannelSourceLocal source, std::string const& text,
                    std::string const& scopeKey)
 {
@@ -797,8 +902,8 @@ void OllamaChat_BridgeStarters()
     ForgetAnsweredLines(now);
     auto const waits = [](std::string const& key)
     {
-        return std::any_of(g_personLines.begin(), g_personLines.end(),
-                           [&key](auto const& line) { return line.first == key; });
+        return g_routedLines.Has(key) || std::any_of(g_personLines.begin(), g_personLines.end(),
+                                                     [&key](auto const& line) { return line.first == key; });
     };
     for (ObjectGuid const& guid : listeners)
     {
@@ -863,7 +968,11 @@ OllamaBridge::QueryWorldSource& OllamaChat_BridgeQuerySource()
     return source;
 }
 
-void OllamaChat_BridgeReset() { g_bridgeBindings.clear(); }
+void OllamaChat_BridgeReset()
+{
+    g_bridgeBindings.clear();
+    g_routedLines.Clear();  // Their questions are dropped with the bridge and never answered.
+}
 
 void OllamaChat_BridgeRefresh()
 {

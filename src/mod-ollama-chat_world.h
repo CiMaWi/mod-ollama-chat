@@ -84,9 +84,6 @@ struct OllamaWorldSnapshot
         return guildId != 0 && guildsWithRealPlayer.count(guildId) != 0;
     }
 
-    // True when a real player is within `distance` of `who`, on the same map.
-    bool RealPlayerWithin(Player* who, float distance) const;
-
     // True when a real player shares this bot's zone and faction. This is a
     // cheap PRE-FILTER, not an audience test: being in the zone does not mean
     // being in the channel. Use RealPlayerInChannel for the real answer.
