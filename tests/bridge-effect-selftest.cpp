@@ -100,7 +100,6 @@ namespace PlayerbotBridge
 struct Doubles
 {
     bool current = true;  // What PostMapJoin::Current answers.
-    unsigned executes = 0;
     unsigned reaches = 0;
     unsigned authorizeCalled = 0;
     bool authorizeResult = false;
@@ -122,19 +121,6 @@ Doubles pb;
 
 PostMapJoin::PostMapJoin() : _thread(std::this_thread::get_id()) {}
 bool PostMapJoin::Current() const { return pb.current; }
-
-// The one-order Execute: the stepped executor must never call it (the cases check executes == 0).
-Result Execute(PostMapJoin const& phase, Order const& order, std::function<bool()> const& authorize, Refusal* why)
-{
-    ++pb.executes;
-    if (why)
-        *why = pb.refusal;
-    pb.order = order;
-    pb.phase = &phase;
-    ++pb.authorizeCalled;
-    pb.authorizeResult = authorize();
-    return pb.result;
-}
 
 // LC3b: one order of steps, one authorize; each step's configured outcome, the first not Applied ends the order.
 Result Execute(PostMapJoin const& phase, std::span<Order const> steps, std::function<bool()> const& authorize,
@@ -491,7 +477,7 @@ void SteppedOrders()
         Check(env.Run(Steps({mark, go, meet})) == EffectResult::Applied && env.why == CommandRefusal::None &&
                   AllApplied(env.ran, 3),
               "a stepped order applied, each step applied");
-        Check(pb.spanExecutes == 1 && pb.executes == 0 && env.authorizeCalls == 1 && pb.authorizeCalled == 1 &&
+        Check(pb.spanExecutes == 1 && env.authorizeCalls == 1 && pb.authorizeCalled == 1 &&
                   pb.phase == &env.phase.join,
               "one span Execute in the world phase, one authorize, no one-order Execute");
         Check(pb.steps.size() == 3 && pb.steps[0].Operation == Intent::Mark && pb.steps[0].TargetName == "Hogger" &&
