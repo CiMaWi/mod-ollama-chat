@@ -55,15 +55,10 @@ extern uint32_t g_MaxQueueDepth;
 // --------------------------------------------
 // Conversation governor
 // --------------------------------------------
-extern uint8_t  g_MaxChainDepth;
-extern uint32_t g_ChainChanceDecayPct;
 extern bool     g_RequireRecentHuman;
 extern uint32_t g_HumanWindowSeconds;
-extern uint32_t g_BotCooldownSeconds;
-extern uint32_t g_ScopeCooldownSeconds;
-// Party/raid groups at or below this many members count as direct address,
-// so a bot answering a person in them is not held back by the ambient
-// pacing cooldowns. 0 disables the group case entirely.
+// Party/raid groups at or below this many members count as direct address.
+// 0 disables the group case entirely.
 extern uint32_t g_DirectAddressGroupSize;
 // How long after a bot answers someone that person keeps its attention in
 // that scope. 0 disables the open-conversation rule.
@@ -71,13 +66,7 @@ extern uint32_t g_ConversationWindowSeconds;
 // Reply chance used instead of the ambient per-channel chance when the line
 // is aimed at this bot.
 extern uint32_t g_DirectAddressReplyChance;
-extern uint32_t g_ScopeMessagesPerMinute;
 extern uint32_t g_GlobalMessagesPerMinute;
-extern uint32_t g_BotHistorySize;
-extern uint32_t g_ScopeHistorySize;
-extern float    g_RepetitionSimilarityThreshold;
-extern uint32_t g_RepetitionWindowSeconds;
-extern uint32_t g_OpenerHistorySize;
 
 // --------------------------------------------
 // Roleplay mode

@@ -60,14 +60,15 @@ struct OllamaChatRequest
     std::string            channelName;
     uint32_t               channelId = 0;
 
-    // The governor's pacing scope.
+    // The conversation space the line belongs to (Governor_MakeScopeKey).
     std::string scopeKey;
 
     // This line was aimed at this bot in particular -- whispered, named, or
     // said in a small party it belongs to -- rather than said to the room.
     // Decided on the world thread at submit time, where the Group is live, and
-    // carried here so delivery does not have to guess it back from `source`.
-    // Direct address skips the pacing cooldowns and repetition suppression.
+    // carried here so delivery does not have to guess it back from `source`:
+    // a failed answer to a direct address says the outage line, any other is
+    // silent.
     bool directAddress = false;
 
     // Resolved on the world thread before submission so the worker never has

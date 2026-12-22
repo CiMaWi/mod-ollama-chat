@@ -238,24 +238,11 @@ OllamaChat.TypingSimulationMaxDelay = 8000
 #
 #   OLLAMA CHAT - CONVERSATION GOVERNOR
 #
-#   Four independent brakes, because bot chat runs away in four different ways.
-#   If bots are talking endlessly among themselves, these are the settings to
-#   reach for -- in particular RequireRecentHuman, which does most of the work.
+#   A bridge line has a cause (a player's line, a fired watch, a starter), and
+#   each cause has its own limit where it arises, so no line is paced.
+#   RateLimit.GlobalPerMinute is the one ceiling.
 #
 ###############################################################################
-
-#    OllamaChat.BotConversation.MaxChainDepth
-#        How many bot-replies-to-bot hops a conversation may run before it is
-#        cut. A message from a real player is depth 0.
-#        Default: 3
-OllamaChat.BotConversation.MaxChainDepth = 3
-
-#    OllamaChat.BotConversation.ChanceDecayPct
-#        Reply chance multiplier applied at each hop, as a percentage. At 50, a
-#        20% base chance becomes 10% at depth 1 and 5% at depth 2, so chains
-#        run out of energy on their own well before the hard ceiling.
-#        Default: 50
-OllamaChat.BotConversation.ChanceDecayPct = 50
 
 #    OllamaChat.BotConversation.RequireRecentHuman
 #        Bots may only reply to OTHER BOTS while a real player has spoken in
@@ -268,19 +255,6 @@ OllamaChat.BotConversation.RequireRecentHuman = 1
 #        How long a real player's message keeps bot-to-bot chat alive.
 #        Default: 120
 OllamaChat.BotConversation.HumanWindowSeconds = 120
-
-#    OllamaChat.Cooldown.PerBotSeconds
-#        A bridge line has a cause (a player's line, a fired watch, a starter)
-#        and is not paced, so this, PerScopeSeconds, RateLimit.ScopePerMinute
-#        and the Repetition.* options apply to no line. Each cause has its own
-#        limit where it arises; RateLimit.GlobalPerMinute is the one ceiling.
-#        Default: 45
-OllamaChat.Cooldown.PerBotSeconds = 45
-
-#    OllamaChat.Cooldown.PerScopeSeconds
-#        Applies to no line; see PerBotSeconds.
-#        Default: 15
-OllamaChat.Cooldown.PerScopeSeconds = 15
 
 #    OllamaChat.Cooldown.DirectAddressGroupSize
 #        Party and raid chat from a real player counts as "direct address" when
@@ -320,11 +294,6 @@ OllamaChat.Cooldown.ConversationWindowSeconds = 180
 #        Default: 95
 OllamaChat.DirectAddressReplyChance = 95
 
-#    OllamaChat.RateLimit.ScopePerMinute
-#        Applies to no line; see Cooldown.PerBotSeconds.
-#        Default: 8
-OllamaChat.RateLimit.ScopePerMinute = 8
-
 #    OllamaChat.RateLimit.GlobalPerMinute
 #        Server-wide ceiling on bot requests per minute, asked once before the
 #        model: a line that was generated is always said. A request is one
@@ -332,36 +301,6 @@ OllamaChat.RateLimit.ScopePerMinute = 8
 #        0 = unlimited.
 #        Default: 40
 OllamaChat.RateLimit.GlobalPerMinute = 40
-
-#    OllamaChat.Repetition.BotHistorySize
-#        How many of its own recent lines each bot remembers for comparison.
-#        Default: 12
-OllamaChat.Repetition.BotHistorySize = 12
-
-#    OllamaChat.Repetition.ScopeHistorySize
-#        How many recent lines each channel remembers, so two different bots do
-#        not say the same thing.
-#        Default: 30
-OllamaChat.Repetition.ScopeHistorySize = 30
-
-#    OllamaChat.Repetition.SimilarityThreshold
-#        0.0 - 1.0. A candidate reply scoring at or above this against recent
-#        history is discarded. Scoring is the higher of content-word Jaccard
-#        and character-trigram cosine. Lower = stricter.
-#        Default: 0.72
-OllamaChat.Repetition.SimilarityThreshold = 0.72
-
-#    OllamaChat.Repetition.WindowSeconds
-#        How long remembered lines stay eligible for comparison.
-#        Default: 1800
-OllamaChat.Repetition.WindowSeconds = 1800
-
-#    OllamaChat.Repetition.OpenerHistorySize
-#        Recent opening phrases (first three words) blocked per channel. This
-#        catches the "every bot starts with Aye," problem, which whole-line
-#        similarity scoring misses.
-#        Default: 8
-OllamaChat.Repetition.OpenerHistorySize = 8
 
 ###############################################################################
 #

@@ -1,6 +1,5 @@
 #include "mod-ollama-chat_delete.h"
 #include "mod-ollama-chat_dispatch.h"
-#include "mod-ollama-chat_governor.h"
 
 #include "DatabaseEnv.h"
 #include "Log.h"
@@ -62,9 +61,8 @@ public:
     // the character's delete back
     void OnPlayerDeleteFromDB(CharacterDatabaseTransaction /*trans*/, uint32 guid) override
     {
-        // Memory first, as a logout forgets it (each under its own lock; empty before the module has loaded)
+        // Memory first, as a logout forgets it (empty before the module has loaded)
         ObjectGuid const player = ObjectGuid::Create<HighGuid::Player>(guid);
-        Governor_OnPlayerLogout(player);
         OllamaDispatch_BridgeWatchLogout(player.GetRawValue());
 
         ChatRowsPresent present{};

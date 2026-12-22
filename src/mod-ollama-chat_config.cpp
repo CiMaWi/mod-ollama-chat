@@ -46,22 +46,12 @@ uint32_t g_MaxQueueDepth          = 64;
 // --------------------------------------------
 // Conversation governor
 // --------------------------------------------
-uint8_t  g_MaxChainDepth                 = 3;
-uint32_t g_ChainChanceDecayPct           = 50;
 bool     g_RequireRecentHuman            = true;
 uint32_t g_HumanWindowSeconds            = 120;
-uint32_t g_BotCooldownSeconds            = 45;
-uint32_t g_ScopeCooldownSeconds          = 15;
 uint32_t g_DirectAddressGroupSize        = 5;
 uint32_t g_ConversationWindowSeconds     = 180;
 uint32_t g_DirectAddressReplyChance      = 95;
-uint32_t g_ScopeMessagesPerMinute        = 8;
 uint32_t g_GlobalMessagesPerMinute       = 40;
-uint32_t g_BotHistorySize                = 12;
-uint32_t g_ScopeHistorySize              = 30;
-float    g_RepetitionSimilarityThreshold = 0.72f;
-uint32_t g_RepetitionWindowSeconds       = 1800;
-uint32_t g_OpenerHistorySize             = 8;
 
 // --------------------------------------------
 // Roleplay mode
@@ -119,22 +109,12 @@ void LoadOllamaChatConfig()
     g_MaxQueueDepth                   = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxQueueDepth", 64);
 
     // --- Conversation governor -------------------------------------------
-    g_MaxChainDepth                   = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.MaxChainDepth", 3));
-    g_ChainChanceDecayPct             = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.ChanceDecayPct", 50);
     g_RequireRecentHuman              = sConfigMgr->GetOption<bool>("OllamaChat.BotConversation.RequireRecentHuman", true);
     g_HumanWindowSeconds              = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.HumanWindowSeconds", 120);
-    g_BotCooldownSeconds              = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.PerBotSeconds", 45);
-    g_ScopeCooldownSeconds            = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.PerScopeSeconds", 15);
     g_DirectAddressGroupSize          = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.DirectAddressGroupSize", 5);
     g_ConversationWindowSeconds       = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.ConversationWindowSeconds", 180);
     g_DirectAddressReplyChance        = sConfigMgr->GetOption<uint32_t>("OllamaChat.DirectAddressReplyChance", 95);
-    g_ScopeMessagesPerMinute          = sConfigMgr->GetOption<uint32_t>("OllamaChat.RateLimit.ScopePerMinute", 8);
     g_GlobalMessagesPerMinute         = sConfigMgr->GetOption<uint32_t>("OllamaChat.RateLimit.GlobalPerMinute", 40);
-    g_BotHistorySize                  = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.BotHistorySize", 12);
-    g_ScopeHistorySize                = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.ScopeHistorySize", 30);
-    g_RepetitionSimilarityThreshold   = sConfigMgr->GetOption<float>("OllamaChat.Repetition.SimilarityThreshold", 0.72f);
-    g_RepetitionWindowSeconds         = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.WindowSeconds", 1800);
-    g_OpenerHistorySize               = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.OpenerHistorySize", 8);
 
     // --- Roleplay --------------------------------------------------------
     g_RoleplayEnable                  = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.Enable", false);

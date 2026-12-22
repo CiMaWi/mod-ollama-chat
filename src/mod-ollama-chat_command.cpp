@@ -108,11 +108,9 @@ bool OllamaChatConfigCommand::HandleOllamaStatusCommand(ChatHandler* handler)
                              (unsigned long long)dispatch.totalFailed);
     handler->PSendSysMessage("Dropped: {} queue-full", (unsigned long long)dispatch.totalDroppedQueueFull);
 
-    handler->PSendSysMessage("Governor: {} bots, {} scopes tracked, {} requests in the last minute",
-                             gov.trackedBots, gov.trackedScopes, OllamaChat_BridgeLinesLastMinute());
-    handler->PSendSysMessage("Blocked: {} cooldown, {} rate, {} repetition, {} chain-depth, {} no-audience",
-                             gov.blockedCooldown, gov.blockedRate, gov.blockedRepetition,
-                             gov.blockedChainDepth, gov.blockedNoAudience);
+    handler->PSendSysMessage("Governor: {} scopes tracked, {} requests in the last minute",
+                             gov.trackedScopes, OllamaChat_BridgeLinesLastMinute());
+    handler->PSendSysMessage("Blocked: {} rate, {} no-audience", gov.blockedRate, gov.blockedNoAudience);
 
     handler->PSendSysMessage("Roleplay: {}", g_RoleplayEnable ? "on" : "off");
 

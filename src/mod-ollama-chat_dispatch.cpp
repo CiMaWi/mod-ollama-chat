@@ -2,7 +2,6 @@
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_bridge_listener.h"
 #include "mod-ollama-chat_config.h"
-#include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_reply_split.h"
 #include "mod-ollama-chat_response.h"
 #include "mod-ollama-chat_world.h"

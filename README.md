@@ -22,7 +22,7 @@ reference only.
   (`OllamaChat.Bridge.Instance`, `Endpoint`, `Token`) is idle: it logs one line at config load, listens on no port,
   starts no workers and generates nothing. The wire format is `docs/bridge-channel-v1.md`.
 - **Replies to people.** When a player speaks in say, yell, party or a whisper, eligible bots may answer (say and yell
-  only when a bot is addressed); the reply chances, distances and the conversation governor decide who and how often.
+  only when a bot is addressed); the reply chances and distances decide who.
 
 ## Installation
 
@@ -52,9 +52,9 @@ Every bridge line has a cause the game accepted (a player's line, a fired watch,
 own limit where it arises, so a line is not paced or scored for repetition at delivery. One ceiling stays,
 `OllamaChat.RateLimit.GlobalPerMinute`: requests a minute over the whole server, asked once before the model.
 
-Only a real player's line in say, yell, party or a whisper opens a bridge request. The bot-to-bot brakes (the
-audience rule `OllamaChat.BotConversation.RequireRecentHuman`, the chain depth `MaxChainDepth` and `ChanceDecayPct`)
-stay in the governor for a later bot-to-bot step; no path reaches them now.
+Only a real player's line in say, yell, party or a whisper opens a bridge request. The audience
+rule for bots answering bots (`OllamaChat.BotConversation.RequireRecentHuman`) is still in the governor, but no path
+reaches it now.
 
 ## Roleplay Mode
 
