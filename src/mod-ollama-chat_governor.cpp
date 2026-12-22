@@ -37,7 +37,6 @@ namespace
     {
         TimePoint             lastSend{};
         std::deque<Utterance> history;
-        std::unordered_map<uint64_t, TimePoint> emoteReactions;  // player guid -> last
 
         // Who this bot is mid-conversation with, and where: player guid ->
         // scope key -> when it last answered them there. While that is fresh
@@ -543,23 +542,6 @@ void Governor_RecordUtterance(ObjectGuid botGuid, const std::string& scopeKey,
     TrimHistory(scope.history, g_ScopeHistorySize);
 }
 
-// --- per-feature debounces -----------------------------------------------
-
-bool Governor_TryConsumeEmoteReaction(ObjectGuid botGuid, ObjectGuid playerGuid)
-{
-    std::lock_guard<std::mutex> lock(g_mutex);
-    const TimePoint now = Clock::now();
-
-    BotState& bot = g_bots[botGuid.GetRawValue()];
-    TimePoint& last = bot.emoteReactions[playerGuid.GetRawValue()];
-
-    if (SecondsSince(last, now) < double(g_EmoteReactionCooldownSeconds))
-        return false;
-
-    last = now;
-    return true;
-}
-
 // --- maintenance ----------------------------------------------------------
 
 void Governor_OnPlayerLogout(ObjectGuid guid)
@@ -567,12 +549,10 @@ void Governor_OnPlayerLogout(ObjectGuid guid)
     std::lock_guard<std::mutex> lock(g_mutex);
     g_bots.erase(guid.GetRawValue());
 
-    // Also drop this player from every bot's emote debounce table and from
-    // their open conversations -- a fresh login starts a fresh exchange.
+    // Also drop this player from every bot's open conversations -- a fresh login starts a fresh exchange.
     const uint64_t raw = guid.GetRawValue();
     for (auto& [botGuid, state] : g_bots)
     {
-        state.emoteReactions.erase(raw);
         state.conversations.erase(raw);
     }
 }
@@ -608,11 +588,6 @@ void Governor_Update()
         while (!bot.history.empty() &&
                SecondsSince(bot.history.front().when, now) > double(g_RepetitionWindowSeconds))
             bot.history.pop_front();
-
-        for (auto it = bot.emoteReactions.begin(); it != bot.emoteReactions.end(); )
-            it = (SecondsSince(it->second, now) > staleAfter)
-                     ? bot.emoteReactions.erase(it)
-                     : std::next(it);
 
         for (auto pit = bot.conversations.begin(); pit != bot.conversations.end(); )
         {

@@ -2,7 +2,6 @@
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_bridge_listener.h"
 #include "mod-ollama-chat_config.h"
-#include "mod-ollama-chat_expression.h"
 #include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_reply_split.h"
 #include "mod-ollama-chat_response.h"
@@ -142,7 +141,7 @@ void RunBridgeTask(Task& task)
     {
         completion.bridgeOutcome = OllamaBridge::WorldOutcome::Unavailable;
     }
-    // No cleanup, expression, filter, typing or reloadable config reads on this worker path.
+    // No cleanup, filter, typing or reloadable config reads on this worker path.
     std::lock_guard<std::mutex> lock(g_doneMutex);
     if (completion.request.bridgeGeneration == g_bridgeGeneration.load())
         g_done.push_back(std::move(completion));

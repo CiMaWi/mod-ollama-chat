@@ -86,10 +86,6 @@ void Governor_RecordUtterance(ObjectGuid botGuid, const std::string& scopeKey,
 // Similarity in [0,1]; exposed for the .ollama status command and testing.
 float Governor_Similarity(const std::string& a, const std::string& b);
 
-// --- per-feature debounces -----------------------------------------------
-
-bool Governor_TryConsumeEmoteReaction(ObjectGuid botGuid, ObjectGuid playerGuid);
-
 // --- maintenance ----------------------------------------------------------
 
 void Governor_OnPlayerLogout(ObjectGuid guid);

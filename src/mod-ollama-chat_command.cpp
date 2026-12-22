@@ -119,10 +119,9 @@ bool OllamaChatConfigCommand::HandleOllamaStatusCommand(ChatHandler* handler)
                              gov.blockedCooldown, gov.blockedRate, gov.blockedRepetition,
                              gov.blockedChainDepth, gov.blockedNoAudience);
 
-    handler->PSendSysMessage("Roleplay: {} (strictness {})   Emote reactions: {}",
+    handler->PSendSysMessage("Roleplay: {} (strictness {})",
                              g_RoleplayEnable ? "on" : "off",
-                             (uint32)g_RoleplayStrictness,
-                             g_EnableEmoteReactions ? "on" : "off");
+                             (uint32)g_RoleplayStrictness);
 
     if (!dispatch.lastError.empty())
         handler->PSendSysMessage("|cffff0000Last error:|r {}", dispatch.lastError);

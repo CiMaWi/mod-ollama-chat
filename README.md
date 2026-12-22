@@ -23,7 +23,6 @@ reference only.
   starts no workers and generates nothing. The wire format is `docs/bridge-channel-v1.md`.
 - **Replies to people.** When a player speaks in say, yell, party or a whisper, eligible bots may answer (say and yell
   only when a bot is addressed); the reply chances, distances and the conversation governor decide who and how often.
-- **Embodiment.** Bots face whoever they answer, and mirror or counter emotes aimed at them (no bridge call).
 - **Roleplay voice.** Race and class voices and faction attitude shape the bridge's voice instruction.
 
 ## Installation
@@ -64,12 +63,6 @@ Off by default (`OllamaChat.Roleplay.Enable`). Gives each race a speech register
 of the bridge's voice instruction. `OllamaChat.Roleplay.Strictness` sets how strictly the instruction keeps a bot in
 character. `OllamaChat.Roleplay.CrossFactionGibberish` stops say/yell replies across factions. Voices can be
 overridden per server in the `mod_ollama_chat_voice` table.
-
-## Body Language
-
-- **Facing**: the bot turns toward whoever it answers, just before the line lands; skipped while moving, casting, in
-  combat, in flight, on a transport or teleporting.
-- **Emote reactions**: bots mirror (a wave gets a wave) or counter (a flex gets a laugh) emotes aimed at them.
 
 ## Threading Model
 

@@ -95,24 +95,6 @@ extern bool        g_RoleplayFactionAttitude;
 extern bool        g_RoleplayCrossFactionGibberish;
 
 // --------------------------------------------
-// Embodiment: facing, gestures, emote reactions
-// --------------------------------------------
-// How long a looping emote state (dance) is allowed to run before the module
-// clears it. Nothing else clears it for a bot: the core only does so on a
-// movement packet from a real client. 0 leaves it set forever.
-extern uint32_t g_StateEmoteDurationMs;
-
-extern bool     g_EnableBotFacing;
-extern bool     g_EnableBotEmotes;
-extern uint32_t g_BotExpressionDelayMs;
-extern float    g_BotFacingMaxDistance;
-extern bool     g_EnableEmoteReactions;
-extern uint32_t g_EmoteReplyChance;
-extern uint32_t g_EmoteReplyMirrorWeight;
-extern uint32_t g_EmoteReplyCounterWeight;
-extern uint32_t g_EmoteReactionCooldownSeconds;
-
-// --------------------------------------------
 // Channel Disable Settings
 // --------------------------------------------
 extern bool g_DisableForCustomChannels;

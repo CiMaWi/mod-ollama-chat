@@ -80,20 +80,6 @@ bool        g_RoleplayFactionAttitude      = true;
 bool        g_RoleplayCrossFactionGibberish = true;
 
 // --------------------------------------------
-// Embodiment
-// --------------------------------------------
-bool        g_EnableBotFacing              = true;
-bool        g_EnableBotEmotes              = true;
-uint32_t    g_StateEmoteDurationMs         = 15000;
-uint32_t    g_BotExpressionDelayMs         = 400;
-float       g_BotFacingMaxDistance         = 40.0f;
-bool        g_EnableEmoteReactions         = true;
-uint32_t    g_EmoteReplyChance             = 60;
-uint32_t    g_EmoteReplyMirrorWeight       = 55;
-uint32_t    g_EmoteReplyCounterWeight      = 30;
-uint32_t    g_EmoteReactionCooldownSeconds = 20;
-
-// --------------------------------------------
 // Channel Disable Settings
 // --------------------------------------------
 bool g_DisableForCustomChannels = false;
@@ -170,19 +156,6 @@ void LoadOllamaChatConfig()
     g_RoleplayUseClassVoice           = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.UseClassVoice", true);
     g_RoleplayFactionAttitude         = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.FactionAttitude", true);
     g_RoleplayCrossFactionGibberish   = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.CrossFactionGibberish", true);
-
-    // --- Embodiment ------------------------------------------------------
-    g_EnableBotFacing                 = sConfigMgr->GetOption<bool>("OllamaChat.EnableBotFacing", true);
-    g_EnableBotEmotes                 = sConfigMgr->GetOption<bool>("OllamaChat.EnableBotEmotes", true);
-    g_StateEmoteDurationMs            = sConfigMgr->GetOption<uint32_t>("OllamaChat.StateEmoteDurationMs", 15000);
-
-    g_BotExpressionDelayMs            = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotExpressionDelayMs", 400);
-    g_BotFacingMaxDistance            = sConfigMgr->GetOption<float>("OllamaChat.Facing.MaxDistance", 40.0f);
-    g_EnableEmoteReactions            = sConfigMgr->GetOption<bool>("OllamaChat.EnableEmoteReactions", true);
-    g_EmoteReplyChance                = sConfigMgr->GetOption<uint32_t>("OllamaChat.EmoteReplyChance", 60);
-    g_EmoteReplyMirrorWeight          = sConfigMgr->GetOption<uint32_t>("OllamaChat.EmoteReply.MirrorWeight", 55);
-    g_EmoteReplyCounterWeight         = sConfigMgr->GetOption<uint32_t>("OllamaChat.EmoteReply.CounterWeight", 30);
-    g_EmoteReactionCooldownSeconds    = sConfigMgr->GetOption<uint32_t>("OllamaChat.EmoteReply.CooldownSeconds", 20);
 
     // Typing Simulation
     g_EnableTypingSimulation          = sConfigMgr->GetOption<bool>("OllamaChat.EnableTypingSimulation", false);
