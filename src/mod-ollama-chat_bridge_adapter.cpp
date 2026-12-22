@@ -24,6 +24,7 @@
 #include "SharedDefines.h"
 #include "StarterMgr.h"
 #include "mod-ollama-chat_bridge_starters.h"
+#include "mod-ollama-chat_ceiling.h"
 #include "mod-ollama-chat_config.h"
 #include "mod-ollama-chat_dispatch.h"
 #include "mod-ollama-chat_governor.h"
@@ -310,6 +311,7 @@ struct BridgeBinding
 // World-thread only. Entries contain values, never Player/Group pointers. A refresh captures a binding once per
 // heartbeat (at most 64 * 40 members), not on every world tick.
 std::vector<BridgeBinding> g_bridgeBindings;
+OllamaBridge::LineCeiling g_lineCeiling;  // GR28a: world thread only.
 uint64_t g_bridgeRevision = 0;
 }  // namespace
 
@@ -658,6 +660,12 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     request.scopeKey = scopeKey;
     request.directAddress = addressed;
     WorldScope const scope = it->view.guard.scope;
+    // GR28a: after every refusal above, so a place is taken only for a request about to be submitted.
+    if (!g_lineCeiling.Take(now.steadyMs, g_GlobalMessagesPerMinute))
+    {
+        Governor_NoteRateBlocked();
+        return false;
+    }
     bool const submitted =
         OllamaDispatch_SubmitBridge(std::move(request), scope, std::move(input), it->view.guard, 30000);
     if (submitted && opened)
@@ -698,6 +706,8 @@ bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, s
 {
     return BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, nullptr);
 }
+
+std::size_t OllamaChat_BridgeLinesLastMinute() { return g_lineCeiling.LastMinute(OllamaBridge::Now().steadyMs); }
 
 void OllamaChat_BridgeStarters()
 {

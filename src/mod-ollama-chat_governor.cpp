@@ -404,6 +404,12 @@ bool Governor_TryConsumeSend(ObjectGuid botGuid, const std::string& scopeKey,
     return CheckSendLocked(botGuid, scopeKey, Clock::now(), true, directAddress);
 }
 
+void Governor_NoteRateBlocked()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    ++g_stats.blockedRate;
+}
+
 bool Governor_CanSend(ObjectGuid botGuid, const std::string& scopeKey,
                       bool directAddress)
 {

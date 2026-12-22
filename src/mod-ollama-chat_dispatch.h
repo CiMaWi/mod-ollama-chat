@@ -99,6 +99,8 @@ bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch);
 // offered each real player (StarterMgr) after the module's mark and opens a cause turn per picked starter
 // (mod-ollama-chat_bridge_starters.h). Nothing with the module off, no bridge selected or nobody online.
 void OllamaChat_BridgeStarters();
+// GR28a, world thread only: the requests with a cause the ceiling let through in the last minute (status command).
+std::size_t OllamaChat_BridgeLinesLastMinute();
 // J6e-c, world thread (logout hook): ends the watches whose bot or partner is guid.
 void OllamaDispatch_BridgeWatchLogout(uint64_t guid);
 
@@ -150,7 +152,6 @@ struct OllamaDispatchStats
     uint64_t totalDelivered;
     uint64_t totalDroppedQueueFull;
     uint64_t totalDroppedEmpty;
-    uint64_t totalDroppedGovernor;
     uint64_t totalFailed;
     std::string lastError;
 };

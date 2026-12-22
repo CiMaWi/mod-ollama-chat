@@ -27,10 +27,7 @@
 namespace
 {
 unsigned checks = 0;
-unsigned governorCalls = 0;
-unsigned recordCalls = 0;
 unsigned rememberCalls = 0;
-std::string recorded;    // LC10: the last utterance the governor recorded.
 std::string remembered;  // LC10: the last reply the one-exchange memory kept.
 
 void Check(bool condition, std::string const& message)
@@ -203,17 +200,6 @@ bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player* player) { return player->group != nullptr; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }
-bool Governor_IsRepetitive(ObjectGuid, std::string const&, std::string const&) { return false; }
-bool Governor_TryConsumeSend(ObjectGuid, std::string const&, bool)
-{
-    ++governorCalls;
-    return true;
-}
-void Governor_RecordUtterance(ObjectGuid, std::string const&, std::string const& text)
-{
-    ++recordCalls;
-    recorded = text;
-}
 
 // The world adapter's exports (bridge_adapter.cpp, bridge_effect.cpp): this check opens no channel route and runs no
 // command; the dispatcher's observer is the test's own (Observe, below).
@@ -399,8 +385,7 @@ void Reset()
     botAI.self = &bot;
     otherAI.self = &otherBot;
     heard.clear();
-    commandLines = pbParses = ocRequests = governorCalls = recordCalls = rememberCalls = 0;
-    recorded.clear();
+    commandLines = pbParses = ocRequests = rememberCalls = 0;
     remembered.clear();
     nested = nullptr;
 }
@@ -500,7 +485,7 @@ void SpeechTests()
                       (route.heardAs != SRC_WHISPER_LOCAL || heard[0].receiver == route.target),
                   label + ": delivered once, neutralized, on its route");
             Check(!commandLines && !pbParses && !ocRequests, label + ": no parse and no bridge request");
-            Check(governorCalls == 1 && recordCalls == 1 && rememberCalls == 1, label + ": delivered as chat");
+            Check(rememberCalls == 1, label + ": delivered as chat");
             ExpectReleased(done, label);
             // (v) The bot's own line coming back through every chat hook opens no request and parses nothing.
             for (auto const& line : std::vector<Heard>(heard))
@@ -546,7 +531,7 @@ void RejectionTests()
         if (rejected.source == SRC_GENERAL_LOCAL)
             done.request.channelName.clear();
         DeliverBridge(done, World());
-        Check(heard.empty() && !recordCalls && !rememberCalls, std::string(rejected.label) + ": nothing sent");
+        Check(heard.empty() && !rememberCalls, std::string(rejected.label) + ": nothing sent");
         ExpectReleased(done, rejected.label);
     }
     // Fail closed: a command line that reaches delivery by any other source is dropped before the send budget.
@@ -559,7 +544,7 @@ void RejectionTests()
             Check(PrepareBridge(done) && done.text == "Ready.", label + ": prepared");
             done.text = text;
             DeliverBridge(done, World());
-            Check(heard.empty() && !governorCalls && !recordCalls && !rememberCalls, label + ": dropped unsent");
+            Check(heard.empty() && !rememberCalls, label + ": dropped unsent");
             ExpectReleased(done, label);
         }
     // The fixed outage line is chat and still goes out.
@@ -598,9 +583,8 @@ void SplitTests()
                        (heard[0].receiver == route.target && heard[1].receiver == route.target)),
                   label + ": both messages, in order, on the route");
             Check(!commandLines && !pbParses && !ocRequests, label + ": neither message parses");
-            Check(governorCalls == 1 && recordCalls == 1 && rememberCalls == 1 && recorded == first + " " + expected &&
-                      remembered == recorded && g_bridgeSplit == splits + 1,
-                  label + ": one reply: one send, the whole reply recorded and remembered");
+            Check(rememberCalls == 1 && remembered == first + " " + expected && g_bridgeSplit == splits + 1,
+                  label + ": one reply: the whole reply remembered once");
             ExpectReleased(done, label);
         }
     std::string const three = std::string(199, 'a') + ". " + std::string(199, 'b') + ". " + std::string(199, 'c') + ".";

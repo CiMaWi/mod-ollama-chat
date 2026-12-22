@@ -211,6 +211,7 @@ uint32_t g_TypingSimulationBaseDelay = 100;
 uint32_t g_TypingSimulationDelayPerChar = 10;
 uint32_t g_TypingSimulationMaxDelay = 1000;
 uint32_t g_MaxQueueDepth = 64;
+uint32_t g_GlobalMessagesPerMinute = 40;
 uint32_t g_DispatchWorkerThreads = 1;
 uint32_t g_MaxReplyLength = 240;
 bool g_Enable = true;
@@ -231,9 +232,7 @@ bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }
-bool Governor_IsRepetitive(ObjectGuid, std::string const&, std::string const&) { return false; }
-bool Governor_TryConsumeSend(ObjectGuid, std::string const&, bool) { return true; }
-void Governor_RecordUtterance(ObjectGuid, std::string const&, std::string const&) {}
+void Governor_NoteRateBlocked() {}
 std::string Governor_MakeScopeKey(char const*, uint32_t, std::string const&, uint32_t, uint32_t) { return "scope"; }
 
 // The production channel names the world-only typed effect adapter (bridge_effect.cpp). This fixture stands in with

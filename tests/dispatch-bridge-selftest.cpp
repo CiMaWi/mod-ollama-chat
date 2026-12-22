@@ -28,8 +28,7 @@ unsigned checks = 0;
 unsigned cleanupCalls = 0;
 unsigned filterCalls = 0;
 unsigned routeCalls = 0;
-unsigned governorCalls = 0;
-unsigned recordCalls = 0;
+unsigned rateBlockedCalls = 0;
 unsigned observeCalls = 0;
 unsigned revokeOnObserve = 0;
 unsigned changeScopeOnObserve = 0;
@@ -258,6 +257,7 @@ uint32_t g_TypingSimulationBaseDelay = 100;
 uint32_t g_TypingSimulationDelayPerChar = 10;
 uint32_t g_TypingSimulationMaxDelay = 1000;
 uint32_t g_MaxQueueDepth = 64;
+uint32_t g_GlobalMessagesPerMinute = 40;
 uint32_t g_DispatchWorkerThreads = 1;
 uint32_t g_MaxReplyLength = 240;  // The legacy clamp; the bridge path never passes it.
 bool g_Enable = true;
@@ -306,13 +306,7 @@ bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }
-bool Governor_IsRepetitive(ObjectGuid, std::string const&, std::string const&) { return false; }
-bool Governor_TryConsumeSend(ObjectGuid, std::string const&, bool)
-{
-    ++governorCalls;
-    return true;
-}
-void Governor_RecordUtterance(ObjectGuid, std::string const&, std::string const&) { ++recordCalls; }
+void Governor_NoteRateBlocked() { ++rateBlockedCalls; }
 // J6e-c: the wake's governor scope is the partner's, keyed by the governor.
 std::string Governor_MakeScopeKey(char const*, uint32_t, std::string const&, uint32_t, uint32_t)
 {
@@ -486,6 +480,7 @@ void Reset()
     g_bridgeObserver = Observe;
     g_running = true;
     g_MaxQueueDepth = 64;
+    g_GlobalMessagesPerMinute = 40;
     g_EnableTypingSimulation = false;
     apiResult = {};
     apiResult.ok = true;
@@ -495,7 +490,8 @@ void Reset()
     apiEntered = false;
     throwApi = false;
     filterEmpty = cleanupEmpty = false;
-    cleanupCalls = filterCalls = routeCalls = governorCalls = recordCalls = observeCalls = revokeOnObserve = 0;
+    cleanupCalls = filterCalls = routeCalls = rateBlockedCalls = observeCalls = revokeOnObserve = 0;
+    g_lineCeiling = {};
     changeScopeOnObserve = scopeChange = 0;
     routedText.clear();
     routed.clear();
@@ -677,15 +673,11 @@ void ClaimedScopeTests()
                 changeScopeOnObserve = boundary;
                 scopeChange = change;
                 DeliverBridge(done, {});
-                Check(
-                    governorCalls == (boundary > 2 ? 1u : 0u) && routeCalls == (boundary > 3 ? 1u : 0u) && !recordCalls,
-                    "scope loss blocks the next effect after terminal claim");
+                Check(routeCalls == (boundary > 3 ? 1u : 0u), "scope loss blocks the next effect after terminal claim");
                 Check(!g_bridgeWorld.Pending(), "terminal exit always releases policy claim");
                 Check(g_bridgeWorld.ObserveScope(gameGuard.scope, OllamaBridge::Now()), "refresh after terminal exit");
                 DeliverBridge(done, {});
-                Check(
-                    governorCalls == (boundary > 2 ? 1u : 0u) && routeCalls == (boundary > 3 ? 1u : 0u) && !recordCalls,
-                    "same-value scope cannot replay disposed claim");
+                Check(routeCalls == (boundary > 3 ? 1u : 0u), "same-value scope cannot replay disposed claim");
             }
         }
     }
@@ -699,7 +691,7 @@ void ClaimedScopeTests()
     Check(!g_bridgeWorld.Consume(ticket, now) && !g_bridgeWorld.Complete(ticket, WorldOutcome::Success, now),
           "claim cannot be consumed or completed again");
     DeliverBridge(done, {});
-    Check(!governorCalls && !routeCalls, "reentrant delivery cannot reuse terminal claim");
+    Check(!routeCalls, "reentrant delivery cannot reuse terminal claim");
     g_bridgeWorld.Cancel(ticket);
     Check(!g_bridgeWorld.Current(ticket, now) && !g_bridgeWorld.Pending(), "claim disposal ends authorization");
 }
@@ -717,9 +709,7 @@ void TerminalTests()
         Check(PrepareBridge(done), "eligible fallback prepared");
         DeliverBridge(done, {});
         DeliverBridge(done, {});
-        Check(routeCalls == 1 && governorCalls == 1 && recordCalls == 1 &&
-                  routedText == OllamaBridge::DispatchOutageText(),
-              "fixed one-shot governor-routed outage");
+        Check(routeCalls == 1 && routedText == OllamaBridge::DispatchOutageText(), "fixed one-shot routed outage");
         Check(OllamaBridge::DispatchTerminal(outcome, false) == OllamaBridge::TerminalAction::Silence,
               "unaddressed failures silent");
     }
@@ -749,7 +739,7 @@ void TerminalTests()
     g_bridgeWorld.Expire(later);
     Check(OllamaBridge::DispatchSlot::Used() == 1, "delayed expiry retains slot until disposal");
     DeliverBridge(done, {});
-    Check(!governorCalls && !routeCalls, "delayed expiry produces no effects");
+    Check(!routeCalls, "delayed expiry produces no effects");
     done = {};
     Reset();
     Check(Submit(), "guard recheck admission");
@@ -758,7 +748,7 @@ void TerminalTests()
     observeCalls = 0;
     revokeOnObserve = 3;
     DeliverBridge(done, {});
-    Check(governorCalls == 1 && !routeCalls && !recordCalls, "revalidate again after governor before route");
+    Check(!routeCalls, "revalidate again before route");
     done = {};
     Reset();
     Check(Submit(), "cancel admission");
@@ -881,7 +871,7 @@ void SilentTests()
 {
     using namespace OllamaBridge;
     // A silent answer stands only after an authorized attempt (Applied or Failed) on its own route: no line, no
-    // outage, no governor send, completed and consumed once, counted. Otherwise it is no answer: Empty, so the outage
+    // outage, completed and consumed once, counted. Otherwise it is no answer: Empty, so the outage
     // line for an addressed human and silence otherwise. Each case uses its own bot (the 2 s command interval).
     struct Case
     {
@@ -923,8 +913,7 @@ void SilentTests()
             Check(!g_bridgeWorld.Complete(ticket, WorldOutcome::Success, Now()), "DS.14: the silent ticket completed");
             DeliverBridge(done, {});
             DeliverBridge(done, {});
-            Check(!routeCalls && !governorCalls && !recordCalls && g_bridgeSilent == counted + 1,
-                  "DS.14: no line and no governor send; counted once");
+            Check(!routeCalls && g_bridgeSilent == counted + 1, "DS.14: no line; counted once");
             Check(!g_bridgeWorld.Current(ticket, Now()) && !g_bridgeWorld.Pending(), "DS.14: the claim is disposed");
         }
         else if (c.addressed)
@@ -932,13 +921,12 @@ void SilentTests()
             Check(prepared && done.bridgeOutcome == WorldOutcome::Empty && done.text == DispatchOutageText(),
                   "DS.14: silence without an act is no answer: the outage line for an addressed human");
             DeliverBridge(done, {});
-            Check(routeCalls == 1 && governorCalls == 1 && routedText == DispatchOutageText() &&
-                      g_bridgeSilent == counted,
+            Check(routeCalls == 1 && routedText == DispatchOutageText() && g_bridgeSilent == counted,
                   "DS.14: the outage line is routed and not counted silent");
         }
         else
         {
-            Check(!prepared && !routeCalls && !governorCalls && g_bridgeSilent == counted,
+            Check(!prepared && !routeCalls && g_bridgeSilent == counted,
                   "DS.14: silence without an act stays silent when not addressed");
             g_bridgeWorld.Cancel(ticket);
         }
@@ -960,7 +948,7 @@ void SilentTests()
     auto done = Finish();
     Check(PrepareBridge(done), "DS.14: adapter silent answer prepared");
     DeliverBridge(done, {});
-    Check(!routeCalls && !governorCalls && g_bridgeBindings.size() == 1 &&
+    Check(!routeCalls && g_bridgeBindings.size() == 1 &&
               g_bridgeBindings[0].memory == "Earlier the same speaker said: Come here.\nYou answered without words.",
           "DS.14: the memory records a wordless answer");
     done = {};
@@ -1022,7 +1010,7 @@ void AdapterTests()
         Check(PrepareBridge(done) && done.deliverAt > std::chrono::steady_clock::now(), "loss fixture typing delay");
         lose();
         DeliverBridge(done, {});
-        Check(!routeCalls && !governorCalls && !recordCalls && g_bridgeBindings.empty(),
+        Check(!routeCalls && g_bridgeBindings.empty(),
               "world loss invalidates before delivery, including scoped memory");
         done = {};
     }
@@ -1247,7 +1235,9 @@ void AdapterTests()
           "oversized combined exchange retains bounded human statement only");
     done = {};
     AdapterFixture();
-    g_MaxQueueDepth = 0;  // Unbounded here: the bindings are under test, not the queue.
+    g_MaxQueueDepth = 0;  // Unbounded here: the bindings are under test, not the queue or the line ceiling.
+
+    g_GlobalMessagesPerMinute = 0;
     for (unsigned i = 1; i < std::size(players); ++i)
         Check(BridgeSubmit(&players[0], &players[i], SRC_WHISPER_LOCAL, "Question", true, "scope"),
               "LC.38: every distinct conversation admitted, no fixed count");
@@ -1483,7 +1473,7 @@ void WakeTests()
               g_queue.back().request.bridgeTicket.request.input.text == "The time you meant to wait has passed.",
           "wake: a say conversation wakes too, unaddressed");
 
-    // A wake failure is silence: no outage line, no governor send.
+    // A wake failure is silence: no outage line.
     while (g_queue.size() > 1)
         g_queue.pop_front();
     auto const sayWake = g_queue.front().request.bridgeTicket;
@@ -1491,7 +1481,7 @@ void WakeTests()
     apiResult.ok = false;
     apiResult.error = "bridge_unavailable";
     auto done = Finish();
-    Check(!PrepareBridge(done) && !routeCalls && !governorCalls, "wake: a failed wake stays silent");
+    Check(!PrepareBridge(done) && !routeCalls, "wake: a failed wake stays silent");
     g_bridgeWorld.Cancel(sayWake);
     done = {};
     g_queue.clear();
@@ -1499,8 +1489,58 @@ void WakeTests()
 }
 }  // namespace
 
-// LC10: a reply over one chat line is two messages in order, with one governor send, one utterance and the whole
-// reply remembered; a failed first message sends no second; one that would need three is refused (the outage line
+// GR28a (GR.20): a line with a cause is not paced, and the server-wide ceiling of lines a minute is asked before the
+// model.
+void CauseLineTests()
+{
+    using namespace OllamaBridge;
+    auto const say = []
+    {
+        auto done = Finish();
+        Check(PrepareBridge(done), "GR28a: line prepared");
+        DeliverBridge(done, {});
+    };
+
+    AdapterFixture();
+    OpenChannel();
+    Check(AdapterSubmit(SRC_PARTY_LOCAL, "Come to me once this fight is over."), "GR28a: chat line admitted");
+    auto const line = g_queue.back().request.bridgeTicket;
+    say();
+    Watch watch;
+    watch.id = "watch-gr28a";
+    watch.botGuid = players[0].guid;
+    watch.partnerGuid = players[2].guid;
+    watch.source = DispatchSource::Party;
+    watch.channel = line.scope.channel;
+    watch.contextId = line.scope.contextId;
+    watch.condition = WatchCondition::CombatEnd;
+    watch.originUnixMs = line.request.input.originUnixMs;
+    Check(OllamaChat_BridgeWake(watch), "GR28a: the wake opens");
+    say();
+    Check(routed.size() == 2, "GR28a: an answer and the wake after it are both said");
+
+    AdapterFixture();
+    for (char const* cause : {"I finished the quest.", "I reached a new level."})
+    {
+        Check(BridgeOpen(&players[0], &players[2], SRC_PARTY_LOCAL, {}, cause, false, "party-99", nullptr, nullptr),
+              "GR28a: a cause turn opens");
+        say();
+    }
+    Check(routed.size() == 2, "GR28a: two cause turns in one scope are both said");
+
+    AdapterFixture();
+    for (unsigned i = 0; i < g_GlobalMessagesPerMinute; ++i)
+    {
+        Check(AdapterSubmit(), "GR28a: a request under the ceiling is admitted");
+        say();
+    }
+    Check(!AdapterSubmit() && g_queue.empty() && apiCalls == g_GlobalMessagesPerMinute,
+          "GR28a: the request over the ceiling never reaches the model");
+    Check(rateBlockedCalls == 1, "GR28a: the refusal is counted");
+}
+
+// LC10: a reply over one chat line is two messages in order, and the whole reply is
+// remembered; a failed first message sends no second; one that would need three is refused (the outage line
 // for an addressed human, silence otherwise) and counted once.
 void SplitTests()
 {
@@ -1526,9 +1566,9 @@ void SplitTests()
     g_TypingSimulationMaxDelay = 1000;
     DeliverBridge(done, {});
     DeliverBridge(done, {});
-    Check(routed == std::vector<std::string>{first, second} && governorCalls == 1 && recordCalls == 1 &&
-              g_bridgeSplit == splits + 1 && g_bridgeRefusedLong == refusals,
-          "LC10: two messages in order, once; one governor send and one utterance");
+    Check(routed == std::vector<std::string>{first, second} && g_bridgeSplit == splits + 1 &&
+              g_bridgeRefusedLong == refusals,
+          "LC10: two messages in order, once");
 
     for (unsigned failAt : {1u, 2u})
     {
@@ -1543,12 +1583,11 @@ void SplitTests()
         DeliverBridge(done, {});
         DeliverBridge(done, {});
         if (failAt == 1)
-            Check(routed.empty() && routeCalls == 1 && !recordCalls && g_bridgeSplit == counted,
-                  "LC10: a failed first message sends no second and records nothing");
+            Check(routed.empty() && routeCalls == 1 && g_bridgeSplit == counted,
+                  "LC10: a failed first message sends no second");
         else
-            Check(routed == std::vector<std::string>{first} && routeCalls == 2 && recordCalls == 1 &&
-                      g_bridgeSplit == counted,
-                  "LC10: a failed second message is not counted as a split; the first stays recorded");
+            Check(routed == std::vector<std::string>{first} && routeCalls == 2 && g_bridgeSplit == counted,
+                  "LC10: a failed second message is not counted as a split");
     }
 
     std::string const three = first + " " + std::string(199, 'c') + ". " + std::string(199, 'd') + ".";
@@ -1571,8 +1610,7 @@ void SplitTests()
                   "LC10: refused whole; the outage line for an addressed human");
             DeliverBridge(done, {});
             DeliverBridge(done, {});
-            Check(routed == std::vector<std::string>{DispatchOutageText()} && governorCalls == 1 &&
-                      g_bridgeRefusedLong == counted + 1,
+            Check(routed == std::vector<std::string>{DispatchOutageText()} && g_bridgeRefusedLong == counted + 1,
                   "LC10: only the outage line goes out, once");
         }
         else
@@ -1613,6 +1651,7 @@ int main()
         PublicationTest();
         ClaimedScopeTests();
         TerminalTests();
+        CauseLineTests();
         WakeTests();
         SilentTests();
         SplitTests();
