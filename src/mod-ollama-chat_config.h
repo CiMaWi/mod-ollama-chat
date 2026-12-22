@@ -56,8 +56,6 @@ extern uint32_t g_MaxQueueDepth;
 // Response post-processing
 // --------------------------------------------
 extern uint32_t g_MaxReplyLength;
-extern bool     g_ResponseStripMarkdown;
-extern bool     g_ResponseStripDecorativeUnicode;
 
 // --------------------------------------------
 // Conversation governor
@@ -94,8 +92,6 @@ extern uint8_t     g_RoleplayStrictness;
 extern bool        g_RoleplayUseRaceVoice;
 extern bool        g_RoleplayUseClassVoice;
 extern bool        g_RoleplayFactionAttitude;
-extern bool        g_RoleplayBlockMetaTerms;
-extern std::string g_RoleplayMetaTermList;
 extern bool        g_RoleplayCrossFactionGibberish;
 
 // --------------------------------------------
@@ -105,11 +101,6 @@ extern bool        g_RoleplayCrossFactionGibberish;
 // clears it. Nothing else clears it for a bot: the core only does so on a
 // movement packet from a real client. 0 leaves it set forever.
 extern uint32_t g_StateEmoteDurationMs;
-
-// TEXT_EMOTE_* to play when the model supplies a gesture name the table does
-// not know. Resolved from its config name on the world thread at load, because
-// ExtractEmoteTag runs on a worker and must not read a config string. 0 = none.
-extern uint32_t g_EmoteFallbackId;
 
 extern bool     g_EnableBotFacing;
 extern bool     g_EnableBotEmotes;

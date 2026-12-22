@@ -202,6 +202,23 @@ struct Cell
 
 // --- the production units ---------------------------------------------------
 #include "../src/mod-ollama-chat_bridge_adapter.cpp"
+
+// LC20b: the store's world is game code (mod-ollama-chat_bridge_store.cpp); these checks send no store packet.
+OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
+{
+    struct None final : OllamaBridge::StoreWorld
+    {
+        bool Known(uint64_t) override { return false; }
+        uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
+        bool InEvent(uint64_t, uint32_t) override { return false; }
+        PastRules::Refusal Apply(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
+        {
+            return PastRules::Refusal::Missing;
+        }
+    };
+    static None none;
+    return none;
+}
 #include "../src/mod-ollama-chat_dispatch.cpp"
 
 // --- doubles of the module's other units ------------------------------------
@@ -226,8 +243,6 @@ const char* ChatChannelSourceLocalStr[] = {"Undefined", "Say", "Party", "Raid", 
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return {}; }
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const&, OllamaBridge::Request const&) { return {}; }
-std::string ProcessLlmResponse(std::string const& text, std::string const&, uint32_t*, uint32_t) { return text; }
-std::string Roleplay_FilterMetaTerms(std::string const& text) { return text; }
 bool OllamaIsBotPlayer(Player* player) { return !player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}

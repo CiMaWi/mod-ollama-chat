@@ -6,7 +6,6 @@
 #include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_reply_split.h"
 #include "mod-ollama-chat_response.h"
-#include "mod-ollama-chat_roleplay.h"
 #include "mod-ollama-chat-utilities.h"
 #include "mod-ollama-chat_world.h"
 
@@ -55,7 +54,6 @@ namespace
         OllamaChatRequest request;
         std::string       text;
         std::string secondText;  // LC10: the bridge reply's second chat message, empty for one message.
-        uint32_t          emoteId = 0;
         Clock::time_point deliverAt;
     };
 
@@ -222,35 +220,30 @@ bool PrepareBridge(Completion& c)
         c.bridgeOutcome = WorldOutcome::Empty;
     if (c.bridgeOutcome == WorldOutcome::Success)
     {
-        // Config-dependent cleanup stays on the world thread, after fresh authority/perception checks. LC10: no clamp;
-        // a bridge reply is never cut (LC.11), only split below.
-        c.text = ProcessLlmResponse(c.text, c.request.botName, nullptr, 0);
+        // The text step stays on the world thread, after fresh authority/perception checks. LC10: no clamp; a bridge
+        // reply is never cut (LC.11), only split below.
+        c.text = ClientText(c.text);
         if (c.text.empty())
             c.bridgeOutcome = WorldOutcome::Empty;
         else
         {
             if (!BridgeCurrent(c))
                 return false;
-            c.text = Roleplay_FilterMetaTerms(c.text);
-            if (c.text.empty())
-                c.bridgeOutcome = WorldOutcome::Filtered;
-            else  // Bot speech is never a playerbots command line, whoever hears it ("# Plan" -> "Plan").
+            // Bot speech is never a playerbots command line, whoever hears it ("# Plan" -> "Plan").
+            PlayerbotBridge::NeutralizeCommandIndicator(c.text);
+            // LC10: over one chat line, two messages split at a sentence end; a reply that needs three, or has no
+            // fitting sentence end, is refused whole (a terminal no-line outcome) and counted.
+            ReplySplit split = SplitReply(c.text);
+            if (split.refused)
             {
-                PlayerbotBridge::NeutralizeCommandIndicator(c.text);
-                // LC10: over one chat line, two messages split at a sentence end; a reply that needs three, or has
-                // no fitting sentence end, is refused whole (a terminal no-line outcome) and counted.
-                ReplySplit split = SplitReply(c.text);
-                if (split.refused)
-                {
-                    c.bridgeOutcome = WorldOutcome::Filtered;
-                    ++g_bridgeRefusedLong;
-                }
-                else
-                {
-                    c.text = std::move(split.first);
-                    c.secondText = std::move(split.second);
-                    PlayerbotBridge::NeutralizeCommandIndicator(c.secondText);
-                }
+                c.bridgeOutcome = WorldOutcome::Filtered;
+                ++g_bridgeRefusedLong;
+            }
+            else
+            {
+                c.text = std::move(split.first);
+                c.secondText = std::move(split.second);
+                PlayerbotBridge::NeutralizeCommandIndicator(c.secondText);
             }
         }
     }

@@ -1,5 +1,4 @@
 #include "mod-ollama-chat_config.h"
-#include "mod-ollama-chat_expression.h"
 #include "Config.h"
 #include "Log.h"
 #include "mod-ollama-chat_api.h"
@@ -49,8 +48,6 @@ uint32_t g_MaxQueueDepth          = 64;
 // Response post-processing
 // --------------------------------------------
 uint32_t g_MaxReplyLength                = 240;
-bool     g_ResponseStripMarkdown         = true;
-bool     g_ResponseStripDecorativeUnicode = true;
 
 // --------------------------------------------
 // Conversation governor
@@ -80,8 +77,6 @@ uint8_t     g_RoleplayStrictness           = 1;
 bool        g_RoleplayUseRaceVoice         = true;
 bool        g_RoleplayUseClassVoice        = true;
 bool        g_RoleplayFactionAttitude      = true;
-bool        g_RoleplayBlockMetaTerms       = true;
-std::string g_RoleplayMetaTermList;
 bool        g_RoleplayCrossFactionGibberish = true;
 
 // --------------------------------------------
@@ -90,7 +85,6 @@ bool        g_RoleplayCrossFactionGibberish = true;
 bool        g_EnableBotFacing              = true;
 bool        g_EnableBotEmotes              = true;
 uint32_t    g_StateEmoteDurationMs         = 15000;
-uint32_t    g_EmoteFallbackId              = 0;
 uint32_t    g_BotExpressionDelayMs         = 400;
 float       g_BotFacingMaxDistance         = 40.0f;
 bool        g_EnableEmoteReactions         = true;
@@ -150,8 +144,6 @@ void LoadOllamaChatConfig()
 
     // --- Response pipeline ----------------------------------------------
     g_MaxReplyLength                  = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxReplyLength", 240);
-    g_ResponseStripMarkdown           = sConfigMgr->GetOption<bool>("OllamaChat.StripMarkdown", true);
-    g_ResponseStripDecorativeUnicode  = sConfigMgr->GetOption<bool>("OllamaChat.StripDecorativeUnicode", true);
 
     // --- Conversation governor -------------------------------------------
     g_MaxChainDepth                   = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.MaxChainDepth", 3));
@@ -177,9 +169,6 @@ void LoadOllamaChatConfig()
     g_RoleplayUseRaceVoice            = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.UseRaceVoice", true);
     g_RoleplayUseClassVoice           = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.UseClassVoice", true);
     g_RoleplayFactionAttitude         = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.FactionAttitude", true);
-    g_RoleplayBlockMetaTerms          = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.BlockMetaTerms", true);
-    g_RoleplayMetaTermList            = sConfigMgr->GetOption<std::string>("OllamaChat.Roleplay.MetaTermList",
-        "dps|nerf|proc|patch|server|realm|respec|mmo|npc|toon|irl|lfg|afk|noob|meta|aggro|dot|hot|aoe|wipe|hitbox|hotfix|expansion");
     g_RoleplayCrossFactionGibberish   = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.CrossFactionGibberish", true);
 
     // --- Embodiment ------------------------------------------------------
@@ -187,20 +176,6 @@ void LoadOllamaChatConfig()
     g_EnableBotEmotes                 = sConfigMgr->GetOption<bool>("OllamaChat.EnableBotEmotes", true);
     g_StateEmoteDurationMs            = sConfigMgr->GetOption<uint32_t>("OllamaChat.StateEmoteDurationMs", 15000);
 
-    // Resolved to an id here, on the world thread. The worker that parses a
-    // reply must never touch a config string -- reload reassigns them.
-    {
-        const std::string fallbackName =
-            sConfigMgr->GetOption<std::string>("OllamaChat.EmoteFallback", "talk");
-        g_EmoteFallbackId = fallbackName.empty() ? 0 : LookupTextEmoteId(fallbackName);
-
-        if (!fallbackName.empty() && g_EmoteFallbackId == 0)
-        {
-            LOG_INFO("module.ollamachat",
-                     "[Ollama Chat] OllamaChat.EmoteFallback '{}' is not a known emote name; "
-                     "unresolved gesture tags will play nothing.", fallbackName);
-        }
-    }
     g_BotExpressionDelayMs            = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotExpressionDelayMs", 400);
     g_BotFacingMaxDistance            = sConfigMgr->GetOption<float>("OllamaChat.Facing.MaxDistance", 40.0f);
     g_EnableEmoteReactions            = sConfigMgr->GetOption<bool>("OllamaChat.EnableEmoteReactions", true);

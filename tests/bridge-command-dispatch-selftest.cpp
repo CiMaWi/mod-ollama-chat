@@ -414,7 +414,6 @@ void ActMatrix()
                                               {"quest", {{"questId", 42}}},
                                               {"meet_at", {{"place", "you"}}},
                                               {"formation", {{"shape", "close"}}},
-                                              {"save_mana", {{"enabled", true}}},
                                               {"focus_healing", {{"targetGuid", "44"}}},
                                               {"attack_own_target", {{"targetGuid", "44"}}}};
     std::size_t delivered = 0;

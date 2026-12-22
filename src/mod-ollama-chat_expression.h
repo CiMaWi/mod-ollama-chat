@@ -19,20 +19,6 @@ class Player;
 // call safe.
 // --------------------------------------------------------------------------
 
-// Parse and remove a gesture tag from an LLM reply. Recognises the tag form
-// the prompt asks for plus the two forms models emit unprompted anyway:
-//
-//   [emote:wave]      the documented form
-//   *waves*           roleplay asterisks
-//   /wave             a literal slash command
-//
-// Unrecognised tags are stripped from the text rather than left in the chat
-// line. Returns the TEXT_EMOTE_* id, or 0 when none was found.
-uint32_t ExtractEmoteTag(std::string& response);
-
-// Resolve an emote name ("wave", "waves", "waving") to TEXT_EMOTE_*. 0 if unknown.
-uint32_t LookupTextEmoteId(const std::string& name);
-
 // Play a real text emote from the bot, targeting targetGuid (may be empty).
 // Routes through WorldSession::HandleTextEmoteOpcode so the animation, the
 // localized SMSG_TEXT_EMOTE broadcast, per-race/gender variant numbering,
