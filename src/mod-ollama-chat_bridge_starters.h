@@ -19,12 +19,14 @@
 // and submits the turns this file picks; the workers see only the request's strings and ids. One bot gets at most
 // one turn at a time and the module at most `cap` at once.
 //
-// LC28b: chatter (every kind but the asking ones) is bounded per scope (the module's conversation scope key):
+// GR28b (GR.22): an announcement (wish, suggest, ask, answer) that cannot be said now waits its turn; chatter (every
+// other kind) is dropped. Announcements are looked at first, so chatter never takes their place under the cap.
+//
+// LC28b: chatter is bounded per scope (the module's conversation scope key):
 // - one cause (kind and sentence) offered to several bots is one spoken turn: not said again for STALE_MS;
 // - at most CHATTER_PER_MINUTE turns open in a minute;
 // - none opens while a person's line in the scope waits for its answer.
-// The asking kinds (wish, suggest, answer, ask) are exempt and are looked at first, so chatter never takes their
-// place under the cap. No router yet: the first bot offered a cause that can open speaks.
+// No router yet: the first bot offered a cause that can open speaks.
 namespace OllamaStarters
 {
 // An entry older than this is no longer something the bot "just" did (the world thread reads every tick)
@@ -37,31 +39,47 @@ constexpr uint64_t CHATTER_WINDOW_MS = 60000;
 // The longest a turn waits for its line; under the window, so a turn's place outlives its wait
 constexpr int64_t TURN_LIFE_MS = 30000;
 static_assert(static_cast<uint64_t>(TURN_LIFE_MS) < CHATTER_WINDOW_MS);
+// GR.22: an announcement is offered again for this long after it was made, while it is still true
+constexpr uint64_t ANNOUNCE_MS = 30000;
+
+// An announcement asks the person something or tells what the bot does next, so it has to be heard; every other
+// kind is chatter, from which nothing follows
+inline bool Announces(StarterRules::Kind kind)
+{
+    return kind == StarterRules::Kind::Wish || kind == StarterRules::Kind::Suggest || kind == StarterRules::Kind::Ask ||
+           kind == StarterRules::Kind::Answer;
+}
 
 struct Turn
 {
     uint32_t bot = 0;
     StarterRules::Scope where = StarterRules::Scope::Say;  // say, party, whisper (to the listener), yell
     std::string cause;
+    StarterRules::Entry entry;
+    bool ceiled = false;  // the ceiling already refused this entry: it is counted once
+};
+
+// What came of opening a turn
+enum class Opening : uint8_t
+{
+    Opened,
+    Refused,  // for good
+    Later,    // for now: the bot's conversation waits for an answer, or the listener is out of hearing
+    Ceiling   // for now: the server's lines per minute are used up
 };
 
 struct Pass
 {
     std::vector<Turn> turns;  // the turns that opened
-    uint32_t stale = 0;       // older than STALE_MS
-    uint32_t busy = 0;        // the bot holds a turn (its conversation, a cause turn, an earlier turn of this pass)
-    uint32_t capped = 0;      // past the cap on cause turns at once
+    uint32_t stale = 0;       // chatter older than STALE_MS
+    uint32_t busy = 0;        // chatter whose bot holds a turn (its conversation, a cause turn, a turn of this pass)
+    uint32_t capped = 0;      // chatter past the cap on cause turns at once
     uint32_t grouped = 0;     // chatter whose cause is already spoken for
     uint32_t budgeted = 0;    // chatter past the scope's budget
-    uint32_t waiting = 0;     // chatter dropped: a person's line in the scope waits for its answer
+    uint32_t behind = 0;      // chatter dropped: a person's line in the scope waits for its answer
+    uint32_t waiting = 0;     // announcements kept for a later pass
+    std::vector<StarterRules::Entry> unheard;  // announcements that ran out while still true
 };
-
-// Wish, suggest, answer and ask want something of the listener; the other kinds are chatter
-inline bool Asking(StarterRules::Kind kind)
-{
-    return kind == StarterRules::Kind::Wish || kind == StarterRules::Kind::Suggest ||
-           kind == StarterRules::Kind::Answer || kind == StarterRules::Kind::Ask;
-}
 
 // Nothing is read with the module off, without a selected bridge or with nobody online
 inline bool ShouldRead(bool moduleEnabled, bool bridgeSelected, bool online)
@@ -154,15 +172,60 @@ public:
     }
 
     // entries: the listener's entries after its mark, oldest first; inFlight: the module's cause turns not yet
-    // answered; cap: the most at once; busy(bot): the bot's conversation holds a turn; scope(where): the listener's
-    // scope key; waits(key): a person's line in that scope waits for its answer; open(turn): submits the turn, false
-    // when it cannot. Only an opened turn counts against the cap and the budget. Every entry is looked at once
-    template <class Busy, class Scope, class Waits, class Open>
+    // answered; cap: the most at once; busy(bot): the bot's conversation holds a turn; still(entry): what the
+    // announcement says is still true; scope(where): the listener's scope key; waits(key): a person's line in that
+    // scope waits for its answer; open(turn): submits the turn. Only an opened turn counts against the cap and the
+    // budget. Every entry is read once; a waiting announcement comes before any new entry
+    template <class Busy, class Still, class Scope, class Waits, class Open>
     Pass Take(uint64_t listener, std::vector<StarterRules::Entry> const& entries, uint64_t nowMs, uint32_t inFlight,
-              uint32_t cap, Busy const& busy, Scope const& scope, Waits const& waits, Open const& open)
+              uint32_t cap, Busy const& busy, Still const& still, Scope const& scope, Waits const& waits,
+              Open const& open)
     {
         Pass pass;
-        std::vector<StarterRules::Entry const*> asking;
+        auto const taken = [&pass, &busy](uint32_t bot)
+        {
+            return busy(bot) || std::any_of(pass.turns.begin(), pass.turns.end(),
+                                            [bot](Turn const& turn) { return turn.bot == bot; });
+        };
+        auto const full = [&pass, inFlight, cap] { return inFlight + pass.turns.size() >= cap; };
+        auto const speak = [&pass, &open](StarterRules::Entry const& entry, bool ceiled)
+        {
+            Turn turn{entry.Bot, entry.Where, Cause(entry), entry, ceiled};
+            Opening const opening = open(turn);
+            if (opening == Opening::Opened)
+                pass.turns.push_back(std::move(turn));
+            return opening;
+        };
+
+        std::vector<Waiting> kept;
+        auto const announce = [&](Waiting waiting)
+        {
+            StarterRules::Entry const& entry = waiting.entry;
+            if (!still(entry))
+                return;
+
+            if (nowMs > entry.AtMs + ANNOUNCE_MS)
+            {
+                pass.unheard.push_back(entry);
+                return;
+            }
+
+            if (!taken(entry.Bot) && !full())
+            {
+                Opening const opening = speak(entry, waiting.ceiled);
+                if (opening == Opening::Opened || opening == Opening::Refused)
+                    return;
+
+                waiting.ceiled = waiting.ceiled || opening == Opening::Ceiling;
+            }
+            kept.push_back(std::move(waiting));
+        };
+
+        auto const held = _waiting.find(listener);
+        if (held != _waiting.end())
+            for (Waiting const& waiting : held->second)
+                announce(waiting);
+
         std::vector<StarterRules::Entry const*> chatter;
         uint64_t& mark = _marks[listener];
         for (StarterRules::Entry const& entry : entries)
@@ -171,45 +234,20 @@ public:
                 continue;
 
             mark = entry.Seq;
-            if (nowMs > entry.AtMs + STALE_MS)
+            if (Announces(entry.StarterKind))
+                announce({entry, false});
+            else if (nowMs > entry.AtMs + STALE_MS)
                 ++pass.stale;
             else
-                (Asking(entry.StarterKind) ? asking : chatter).push_back(&entry);
+                chatter.push_back(&entry);
         }
-
-        auto const speak = [&](StarterRules::Entry const& entry)
-        {
-            bool const again = std::any_of(pass.turns.begin(), pass.turns.end(),
-                                           [&entry](Turn const& turn) { return turn.bot == entry.Bot; });
-            if (again || busy(entry.Bot))
-            {
-                ++pass.busy;
-                return false;
-            }
-
-            if (inFlight + pass.turns.size() >= cap)
-            {
-                ++pass.capped;
-                return false;
-            }
-
-            Turn turn{entry.Bot, entry.Where, Cause(entry)};
-            if (!open(turn))
-                return false;
-
-            pass.turns.push_back(std::move(turn));
-            return true;
-        };
-
-        for (StarterRules::Entry const* entry : asking)
-            speak(*entry);
 
         for (StarterRules::Entry const* entry : chatter)
         {
             std::string const key = scope(entry->Where);
             if (waits(key))
             {
-                ++pass.waiting;
+                ++pass.behind;
                 continue;
             }
 
@@ -218,28 +256,55 @@ public:
                 ++pass.grouped;
             else if (_said.Count(key, nowMs) >= CHATTER_PER_MINUTE)
                 ++pass.budgeted;
-            else if (speak(*entry))
+            else if (taken(entry->Bot))
+                ++pass.busy;
+            else if (full())
+                ++pass.capped;
+            else if (speak(*entry, false) == Opening::Opened)
                 _said.Opened(key, entry->Bot, cause, nowMs);
         }
 
+        pass.waiting = static_cast<uint32_t>(kept.size());
+        Keep(listener, std::move(kept));
         return pass;
     }
 
     // The budget the answers between bots share
     Chatter& Said() { return _said; }
 
-    // Keep the marks of the listeners online only
+    // The listener's announcements still waiting
+    std::size_t Waits(uint64_t listener) const
+    {
+        auto const found = _waiting.find(listener);
+        return found == _waiting.end() ? 0 : found->second.size();
+    }
+
+    // Keep the marks and the waiting announcements of the listeners online only
     void Retain(std::vector<uint64_t> const& listeners)
     {
-        for (auto it = _marks.begin(); it != _marks.end();)
-            if (std::find(listeners.begin(), listeners.end(), it->first) == listeners.end())
-                it = _marks.erase(it);
-            else
-                ++it;
+        auto const gone = [&listeners](auto const& item)
+        { return std::find(listeners.begin(), listeners.end(), item.first) == listeners.end(); };
+        std::erase_if(_marks, gone);
+        std::erase_if(_waiting, gone);
     }
 
 private:
+    struct Waiting
+    {
+        StarterRules::Entry entry;
+        bool ceiled = false;
+    };
+
+    void Keep(uint64_t listener, std::vector<Waiting> waiting)
+    {
+        if (waiting.empty())
+            _waiting.erase(listener);
+        else
+            _waiting[listener] = std::move(waiting);
+    }
+
     std::unordered_map<uint64_t, uint64_t> _marks;
+    std::unordered_map<uint64_t, std::vector<Waiting>> _waiting;
     Chatter _said;
 };
 }  // namespace OllamaStarters

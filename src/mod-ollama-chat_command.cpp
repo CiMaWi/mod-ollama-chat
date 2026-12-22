@@ -177,13 +177,12 @@ bool OllamaChatConfigCommand::HandleOllamaStatusCommand(ChatHandler* handler)
                              (unsigned long long)dispatch.totalSubmitted,
                              (unsigned long long)dispatch.totalDelivered,
                              (unsigned long long)dispatch.totalFailed);
-    handler->PSendSysMessage("Dropped: {} queue-full, {} empty-after-cleanup, {} by governor",
+    handler->PSendSysMessage("Dropped: {} queue-full, {} empty-after-cleanup",
                              (unsigned long long)dispatch.totalDroppedQueueFull,
-                             (unsigned long long)dispatch.totalDroppedEmpty,
-                             (unsigned long long)dispatch.totalDroppedGovernor);
+                             (unsigned long long)dispatch.totalDroppedEmpty);
 
-    handler->PSendSysMessage("Governor: {} bots, {} scopes tracked, {} sends in the last minute",
-                             gov.trackedBots, gov.trackedScopes, gov.sendsLastMinute);
+    handler->PSendSysMessage("Governor: {} bots, {} scopes tracked, {} requests in the last minute",
+                             gov.trackedBots, gov.trackedScopes, OllamaChat_BridgeLinesLastMinute());
     handler->PSendSysMessage("Blocked: {} cooldown, {} rate, {} repetition",
                              gov.blockedCooldown, gov.blockedRate, gov.blockedRepetition);
 

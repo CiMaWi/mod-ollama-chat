@@ -52,13 +52,9 @@ All commands need `SEC_ADMINISTRATOR` and also work from the console without the
 
 ## Conversation Control
 
-Bot chat can run away in several ways, so there are independent brakes, configured in the `CONVERSATION GOVERNOR`
-section of the config file:
-
-| Brake | What it stops |
-|---|---|
-| **Cooldowns and rate limits** | One bot, or one crowd, dominating a channel. Per bot, per channel and server-wide. |
-| **Repetition scoring** | The same line twice, and the same *opening phrase* twice, scored against the bot's own recent lines and the channel's recent traffic. |
+Every bridge line has a cause the game accepted (a player's line, a fired watch, a starter), and each cause has its
+own limit where it arises, so a line is not paced or scored for repetition at delivery. One ceiling stays,
+`OllamaChat.RateLimit.GlobalPerMinute`: requests a minute over the whole server, asked once before the model.
 
 Only a real player's line in say, yell, party or a whisper opens a bridge request. The bot-to-bot brake, the chain
 depth `MaxChainDepth` (its rule is `src/mod-ollama-chat_bridge_chains.h`), waits for the module's router requests; no
@@ -92,8 +88,9 @@ kept in that player's bounded inbox (`StarterMgr`, `StarterInbox.h`; filled on t
 module reads every player's new entries (`OllamaChat_BridgeStarters`, `mod-ollama-chat_bridge_starters.h`), and for
 each picked one sends the bridge a cause turn: the starter's sentence as `input.cause`, `speechOnly`, no
 `speakerGuid`. The bot says the reply in the starter's scope (say, party, a whisper to that player, yell). The
-starters' cooldowns pace them; the module keeps at most `OllamaChat.StarterTurns` open at once, one per bot, and
-drops entries older than 15 s. With `OllamaChat.Enable = 0`, no bridge selected or nobody online nothing is read.
+starters' cooldowns pace them; the module keeps at most `OllamaChat.StarterTurns` open at once, one per bot. A wish,
+suggestion, ask or answer that cannot be said now waits up to 30 s; the other kinds are dropped after 15 s, said once
+per cause, at most three a minute in one scope, and never while a person's line there waits for its answer. With `OllamaChat.Enable = 0`, no bridge selected or nobody online nothing is read.
 Cause turns need the bridge's API engine (the subscription engine refuses them).
 
 ## Stored data

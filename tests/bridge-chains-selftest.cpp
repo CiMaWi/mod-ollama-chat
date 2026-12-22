@@ -181,14 +181,15 @@ private:
         auto const open = [&](OllamaStarters::Turn const& turn)
         {
             if (Pick(5) == 0)
-                return false;
+                return Pick(2) ? OllamaStarters::Opening::Refused : OllamaStarters::Opening::Later;
             bool const chatter = turn.cause.find("Your answer") == std::string::npos;
-            _turns.push_back({scope, turn.bot, _nowMs, chatter, -1, {}});
-            return true;
+            // An asking kind that waited may be of the other scope
+            _turns.push_back({turn.where == StarterRules::Scope::Party ? 1 : 0, turn.bot, _nowMs, chatter, -1, {}});
+            return OllamaStarters::Opening::Opened;
         };
         bool const waits = Waits(scope);
         _reader.Take(
-            1, entries, _nowMs, 0, 8, [](uint32_t) { return false; },
+            1, entries, _nowMs, 0, 8, [](uint32_t) { return false; }, [](StarterRules::Entry const&) { return true; },
             [scope](StarterRules::Scope) { return Key(scope); }, [waits](std::string const&) { return waits; }, open);
     }
 

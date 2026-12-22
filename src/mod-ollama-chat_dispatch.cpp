@@ -97,7 +97,6 @@ OllamaBridge::WorldChannel g_bridgeChannel(g_bridgeWorld,
     std::atomic<uint64_t> g_totalDelivered{ 0 };
     std::atomic<uint64_t> g_droppedQueueFull{ 0 };
     std::atomic<uint64_t> g_droppedEmpty{ 0 };
-    std::atomic<uint64_t> g_droppedGovernor{ 0 };
     std::atomic<uint64_t> g_totalFailed{ 0 };
 
     std::mutex  g_errorMutex;
@@ -379,13 +378,13 @@ bool PrepareBridge(Completion& c)
     {
         if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Silent)
         {
-            // DS.14: the act was the answer: no line and no governor send; counted and remembered as wordless.
+            // DS.14: the act was the answer: no line; counted and remembered as wordless.
             ++g_bridgeSilent;
             OllamaChat_BridgeRemember(c.request.bridgeTicket, {});
             return;
         }
         // Fail closed for every text source (PrepareBridge strips generated text): a line that playerbots would parse
-        // as a command is never sent, so no bot commands another bot or itself, and no send budget is spent on it.
+        // as a command is never sent, so no bot commands another bot or itself.
         std::string commandLine;
         if (PlayerbotBridge::ExtractChatCommand(c.text, commandLine) ||
             PlayerbotBridge::ExtractChatCommand(c.secondText, commandLine))
@@ -396,16 +395,9 @@ bool PrepareBridge(Completion& c)
         PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
         if (!botAI || !BridgeCurrent(c))
             return;
-        auto const botGuid = bot->GetGUID();
-        // LC10: a reply in two messages is still one reply: one governor send, and the repetition check, the
-        // utterance history and the one-exchange memory see what the bot said, both parts joined by a space.
+        // LC10: a reply in two messages is still one reply: the one-exchange memory sees what the bot said, both parts
+        // joined by a space.
         std::string said = c.secondText.empty() ? c.text : c.text + ' ' + c.secondText;
-        if ((!c.request.directAddress && Governor_IsRepetitive(botGuid, c.request.scopeKey, said)) ||
-            !Governor_TryConsumeSend(botGuid, c.request.scopeKey, c.request.directAddress))
-        {
-            ++g_droppedGovernor;
-            return;
-        }
         Channel* channel = nullptr;
         if (!BridgeCurrent(c) || !RouteMessage(bot, botAI, c, c.text, world, channel))
             return;
@@ -419,7 +411,6 @@ bool PrepareBridge(Completion& c)
             else
                 said = c.text;
         }
-        Governor_RecordUtterance(botGuid, c.request.scopeKey, said);
         ++g_totalDelivered;
         if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Success && BridgeCurrent(c))
             OllamaChat_BridgeRemember(c.request.bridgeTicket, said);
@@ -848,7 +839,6 @@ OllamaDispatchStats OllamaDispatch_GetStats()
     stats.totalDelivered        = g_totalDelivered.load();
     stats.totalDroppedQueueFull = g_droppedQueueFull.load();
     stats.totalDroppedEmpty     = g_droppedEmpty.load();
-    stats.totalDroppedGovernor  = g_droppedGovernor.load();
     stats.totalFailed           = g_totalFailed.load();
 
     return stats;

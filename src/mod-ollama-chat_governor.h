@@ -44,6 +44,9 @@ bool Governor_TryConsumeSend(ObjectGuid botGuid, const std::string& scopeKey,
 bool Governor_CanSend(ObjectGuid botGuid, const std::string& scopeKey,
                       bool directAddress = false);
 
+// GR28a: the bridge's line ceiling refused a request (counted with the other rate blocks).
+void Governor_NoteRateBlocked();
+
 // --- repetition -----------------------------------------------------------
 
 // True when text is too close to something this bot said recently, or to

@@ -81,6 +81,7 @@ struct BindingCapture
 {
     DispatchGuard guard;
     Context context;
+    bool partyAnyRange = false;  // GR23a: captured for an announcement; a later capture keeps the rule
 };
 
 // LCB3c: the adapter captures a binding afresh once per heartbeat, not on every world tick.

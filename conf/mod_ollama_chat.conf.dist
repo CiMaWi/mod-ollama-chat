@@ -90,13 +90,8 @@ OllamaChat.PlayerReplyChance.Party = 90
 #        A whisper is direct address, so when this is on the bot ALWAYS
 #        answers. It is not subject to PlayerReplyChance.* (it used to borrow
 #        PlayerReplyChance.Say, so lowering that randomly swallowed whispers
-#        and setting it to 0 silenced them entirely), and it is not held back
-#        by BotCooldownSeconds, ScopeCooldownSeconds, ScopeMessagesPerMinute or
-#        the repetition filter -- those pace ambient chatter and have no
-#        business silencing an answer to a direct question.
-#
-#        GlobalMessagesPerMinute still applies: that one protects the LLM
-#        backend rather than pacing the bots.
+#        and setting it to 0 silenced them entirely). Only the server-wide
+#        RateLimit.GlobalPerMinute ceiling can refuse it, before the model.
 OllamaChat.EnableWhisperReplies = 0
 
 # OllamaChat.StarterTurns
@@ -235,35 +230,26 @@ OllamaChat.MaxReplyLength = 240
 OllamaChat.BotConversation.MaxChainDepth = 2
 
 #    OllamaChat.Cooldown.PerBotSeconds
-#        Minimum gap between two lines from the same bot. This paces ambient
-#        chatter and is deliberately skipped for direct address -- see
-#        OllamaChat.Cooldown.DirectAddressGroupSize below.
+#        A bridge line has a cause (a player's line, a fired watch, a starter)
+#        and is not paced, so this, PerScopeSeconds, RateLimit.ScopePerMinute
+#        and the Repetition.* options apply to no line. Each cause has its own
+#        limit where it arises; RateLimit.GlobalPerMinute is the one ceiling.
 #        Default: 45
 OllamaChat.Cooldown.PerBotSeconds = 45
 
 #    OllamaChat.Cooldown.PerScopeSeconds
-#        Minimum gap between any two bot lines in the same channel.
+#        Applies to no line; see PerBotSeconds.
 #        Default: 15
 OllamaChat.Cooldown.PerScopeSeconds = 15
 
 #    OllamaChat.Cooldown.DirectAddressGroupSize
 #        Party chat from a real player counts as "direct address" when
-#        the group has this many members or fewer, which exempts the reply from
-#        the two pacing cooldowns above.
-#
-#        Those cooldowns exist to stop ambient chatter running hot. In a party
-#        they did the wrong thing: a bot answered the first thing said to it and
-#        then ignored the next 45 seconds of conversation, which looks like the
-#        bot is broken rather than like rate limiting working. A five-person
-#        party is a conversation; a 25-man raid is a crowd, so above this size
-#        pacing comes back.
+#        the group has this many members or fewer: the bot replies at
+#        DirectAddressReplyChance. A five-person party is a conversation; a
+#        25-man raid is a crowd.
 #
 #        Whispers and messages that name the bot are always direct address,
-#        whatever this is set to. Set to 0 to disable the group case and pace
-#        party chat like any other channel.
-#
-#        The global RateLimit.GlobalPerMinute ceiling still applies to direct
-#        address; that one protects the LLM backend, not the pacing.
+#        whatever this is set to. Set to 0 to disable the group case.
 #        Default: 5
 OllamaChat.Cooldown.DirectAddressGroupSize = 5
 
@@ -280,13 +266,15 @@ OllamaChat.Cooldown.DirectAddressGroupSize = 5
 OllamaChat.DirectAddressReplyChance = 95
 
 #    OllamaChat.RateLimit.ScopePerMinute
-#        Ceiling on bot messages per channel per minute. 0 = unlimited.
+#        Applies to no line; see Cooldown.PerBotSeconds.
 #        Default: 8
 OllamaChat.RateLimit.ScopePerMinute = 8
 
 #    OllamaChat.RateLimit.GlobalPerMinute
-#        Server-wide ceiling on bot messages per minute. Also caps your LLM
-#        spend. 0 = unlimited.
+#        Server-wide ceiling on bot requests per minute, asked once before the
+#        model: a line that was generated is always said. A request is one
+#        player's line, fired watch or starter. Also caps your LLM spend.
+#        0 = unlimited.
 #        Default: 40
 OllamaChat.RateLimit.GlobalPerMinute = 40
 
