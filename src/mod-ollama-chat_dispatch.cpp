@@ -621,7 +621,7 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
             return false;
     }
     if (guard.source != source || ((source == DispatchSource::Say || source == DispatchSource::Yell) &&
-                                   !input.directAddress && input.wakeCondition.empty()))
+                                   !input.directAddress && input.wakeCondition.empty() && input.cause.empty()))
         return false;
     auto settings = OllamaConfig_Snapshot();
     Identity const identity{settings.bridge.instance, settings.bridge.provider, settings.bridge.endpoint, scope.epoch};
@@ -860,26 +860,7 @@ OllamaDispatchStats OllamaDispatch_GetStats()
     return stats;
 }
 
-// Explicit template instantiations are exempt from access checking
-// ([temp.spec.general]), so instantiating this with &Channel::IsOn is legal
-// and hands the member pointer out through a friend function. If the core
-// ever changes IsOn's signature, this stops compiling rather than misbehaving.
-namespace
-{
-    using ChannelIsOnFn = bool (Channel::*)(ObjectGuid) const;
-
-    ChannelIsOnFn ChannelIsOnPtr();
-
-    template <ChannelIsOnFn Fn>
-    struct ChannelIsOnAccess
-    {
-        friend ChannelIsOnFn ChannelIsOnPtr() { return Fn; }
-    };
-
-    template struct ChannelIsOnAccess<&Channel::IsOn>;
-}
-
 bool OllamaIsOnChannel(Channel const* channel, ObjectGuid guid)
 {
-    return channel && (channel->*ChannelIsOnPtr())(guid);
+    return channel && channel->HasMember(guid);
 }

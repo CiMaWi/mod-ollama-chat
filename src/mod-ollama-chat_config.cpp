@@ -39,6 +39,7 @@ OllamaBridge::Settings g_OllamaBridgeSettings;
 bool        g_Enable                          = true;
 bool        g_DisableRepliesInCombat          = true;
 bool        g_EnableWhisperReplies            = false;
+uint32_t    g_StarterTurns                    = 2;
 bool        g_DebugEnabled                    = false;
 
 uint32_t g_DispatchWorkerThreads  = 4;
@@ -140,6 +141,7 @@ void LoadOllamaChatConfig()
     g_Enable                          = sConfigMgr->GetOption<bool>("OllamaChat.Enable", true);
     g_DisableRepliesInCombat          = sConfigMgr->GetOption<bool>("OllamaChat.DisableRepliesInCombat", true);
     g_EnableWhisperReplies            = sConfigMgr->GetOption<bool>("OllamaChat.EnableWhisperReplies", false);
+    g_StarterTurns                    = sConfigMgr->GetOption<uint32_t>("OllamaChat.StarterTurns", 2);
 
     g_DebugEnabled                    = sConfigMgr->GetOption<bool>("OllamaChat.DebugEnabled", false);
 

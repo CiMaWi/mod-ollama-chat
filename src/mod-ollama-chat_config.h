@@ -46,6 +46,7 @@ extern OllamaBridge::Settings g_OllamaBridgeSettings;  // World-thread load/publ
 extern bool        g_Enable;
 extern bool        g_DisableRepliesInCombat;
 extern bool        g_EnableWhisperReplies;
+extern uint32_t    g_StarterTurns;
 extern bool        g_DebugEnabled;
 
 extern uint32_t g_DispatchWorkerThreads;

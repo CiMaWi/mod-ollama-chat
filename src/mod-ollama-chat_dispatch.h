@@ -38,11 +38,10 @@ class PostMapJoin;
 
 // Is this guid a member of this exact channel instance?
 //
-// The playerbots fork dropped Player::IsInChannel, and the core keeps
-// Channel::IsOn private with no public replacement. This reaches IsOn itself
-// so membership stays exact, including custom (unnumbered) channels.
-//
-// World thread only.
+// The playerbots fork dropped Player::IsInChannel. Channel::HasMember
+// (map-chunks MC33) reads the member set under the channel's lock, so
+// membership stays exact, including custom (unnumbered) channels, from any
+// thread.
 bool OllamaIsOnChannel(Channel const* channel, ObjectGuid guid);
 
 struct OllamaChatRequest
@@ -98,6 +97,10 @@ void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::str
 // J6e-c, world thread (post-map-join scan): opens the wake generation of a fired watch through BridgeSubmit on a fresh
 // capture with the stored bot, partner and source; false when none opened (capture failed, context changed, refused).
 bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch);
+// Groups-2 GR21, world thread (post-map-join, OllamaBotRandomChatter::OnUpdate): reads the starters mod-playerbots
+// offered each real player (StarterMgr) after the module's mark and opens a cause turn per picked starter
+// (mod-ollama-chat_bridge_starters.h). Nothing with the module off, no bridge selected or nobody online.
+void OllamaChat_BridgeStarters();
 // J6e-c, world thread (logout hook): ends the watches whose bot or partner is guid.
 void OllamaDispatch_BridgeWatchLogout(uint64_t guid);
 

@@ -127,7 +127,7 @@ struct PlayerbotAI
 };
 struct Channel
 {
-    bool IsOn(ObjectGuid) const { return false; }
+    bool HasMember(ObjectGuid) const { return false; }
     void Say(ObjectGuid, std::string const&, uint32_t) {}
 };
 struct ChannelMgr
@@ -232,6 +232,7 @@ uint32_t g_DispatchWorkerThreads = 1;
 uint32_t g_MaxReplyLength = 240;
 bool g_Enable = true;
 bool g_EnableWhisperReplies = true;
+uint32_t g_StarterTurns = 2;
 bool g_DisableForSayYell = false;
 bool g_DisableForParty = false;
 bool g_DisableForGuild = false;

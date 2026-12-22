@@ -1,6 +1,19 @@
 {
     "tests": [
         {
+            "file": "bridge-starters-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot",
+                "{playerbots}/src/Bot/Debug",
+                "deps"
+            ],
+            "sources": [
+                "src/mod-ollama-chat_bridge.cpp"
+            ],
+            "success": "PASS \\d+ starter reader checks"
+        },
+        {
             "file": "bridge-channel-dispatch-selftest.cpp",
             "includes": [
                 "src",
@@ -220,6 +233,15 @@
                 "src/mod-ollama-chat_bridge_query.cpp"
             ],
             "success": "PASS \\d+ production world-policy checks"
+        },
+        {
+            "file": "chat-delete-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot",
+                "deps"
+            ],
+            "success": "PASS \\d+ chat delete checks"
         },
         {
             "file": "dispatch-bridge-selftest.cpp",
