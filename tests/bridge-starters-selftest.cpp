@@ -39,6 +39,20 @@ constexpr uint64_t T0 = 1000000;
 
 bool Idle(uint32_t) { return false; }
 
+std::string Here(Scope where) { return Word(where); }
+
+bool Quiet(std::string const&) { return false; }
+
+bool Opens(OllamaStarters::Turn const&) { return true; }
+
+// The rule with one scope per chat channel, nobody's line waiting and every turn opening
+template <class Busy = bool (*)(uint32_t)>
+OllamaStarters::Pass Read(Reader& reader, uint64_t listener, std::vector<Entry> const& entries, uint64_t now,
+                          uint32_t inFlight, uint32_t cap, Busy const& busy = Idle)
+{
+    return reader.Take(listener, entries, now, inFlight, cap, busy, Here, Quiet, Opens);
+}
+
 Entry Make(uint32_t bot, Kind kind, Scope where, uint64_t at, std::string detail = {})
 {
     Entry entry;
@@ -58,14 +72,14 @@ void OneOffer()
     Inbox inbox;
     Reader reader;
     inbox.Push(7, Make(11, Kind::Quest, Scope::Say, T0));
-    OllamaStarters::Pass pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + 10, 0, 2, Idle);
+    OllamaStarters::Pass pass = Read(reader, 7, inbox.Since(7, reader.Mark(7)), T0 + 10, 0, 2);
     Check(pass.turns.size() == 1 && pass.turns[0].bot == 11, "offer: one queued offer, one turn");
     Check(!pass.turns.empty() && pass.turns[0].cause == Sentence(Kind::Quest), "offer: the cause is the sentence");
     Check(!pass.turns.empty() && pass.turns[0].where == Scope::Say, "offer: said aloud");
     Check(inbox.Since(7, reader.Mark(7)).empty(), "mark: nothing after the mark");
-    pass = reader.Take(7, inbox.Since(7, 0), T0 + 20, 0, 2, Idle);
+    pass = Read(reader, 7, inbox.Since(7, 0), T0 + 20, 0, 2);
     Check(pass.turns.empty(), "mark: an entry is read once, even when offered again");
-    Check(reader.Take(8, inbox.Since(8, reader.Mark(8)), T0 + 20, 0, 2, Idle).turns.empty(),
+    Check(Read(reader, 8, inbox.Since(8, reader.Mark(8)), T0 + 20, 0, 2).turns.empty(),
           "listener: another listener's queue is not this one's");
 }
 
@@ -78,19 +92,19 @@ void Scopes()
     inbox.Push(7, Make(3, Kind::Ask, Scope::Yell, T0));
     inbox.Push(7, Make(4, Kind::Wish, Scope::Party, T0, "errand"));
     inbox.Push(7, Make(5, Kind::Ask, Scope::Whisper, T0));
-    OllamaStarters::Pass const pass = reader.Take(7, inbox.Since(7, 0), T0 + 1, 0, 8, Idle);
+    OllamaStarters::Pass const pass = Read(reader, 7, inbox.Since(7, 0), T0 + 1, 0, 8);
     bool const five = pass.turns.size() == 5;
     Check(five, "scopes: five offers, five turns");
     if (!five)
         return;
 
-    Check(pass.turns[0].where == Scope::Party && pass.turns[1].where == Scope::Whisper &&
-              pass.turns[2].where == Scope::Yell && pass.turns[3].where == Scope::Party &&
-              pass.turns[4].where == Scope::Whisper,
-          "scopes: each turn keeps its starter's scope");
-    Check(pass.turns[1].cause == Sentence(Kind::Answer) + " Your answer: no gain.", "answer: the reply word");
-    Check(pass.turns[2].cause == Sentence(Kind::Ask), "ask: the sentence alone");
-    Check(pass.turns[3].cause == Sentence(Kind::Wish) + " What you want: errand.", "wish: its kind");
+    Check(pass.turns[0].where == Scope::Whisper && pass.turns[1].where == Scope::Yell &&
+              pass.turns[2].where == Scope::Party && pass.turns[3].where == Scope::Whisper && pass.turns[4].bot == 1 &&
+              pass.turns[4].where == Scope::Party,
+          "scopes: each turn keeps its starter's scope, the asking kinds first");
+    Check(pass.turns[0].cause == Sentence(Kind::Answer) + " Your answer: no gain.", "answer: the reply word");
+    Check(pass.turns[1].cause == Sentence(Kind::Ask), "ask: the sentence alone");
+    Check(pass.turns[2].cause == Sentence(Kind::Wish) + " What you want: errand.", "wish: its kind");
     Check(OllamaStarters::Cause(Make(1, Kind::Loot, Scope::Say, T0, "ignored")) == Sentence(Kind::Loot),
           "loot: a kind without a lead takes no detail");
 }
@@ -117,7 +131,7 @@ void Cooldown()
         inbox.Push(7, Make(11, row.StarterKind, seen.Where, at));
     }
     Check(offered == 1, "cooldown: the second offer within the cooldown is dropped by the game");
-    Check(reader.Take(7, inbox.Since(7, 0), T0 + 1, 0, 2, Idle).turns.size() == 1,
+    Check(Read(reader, 7, inbox.Since(7, 0), T0 + 1, 0, 2).turns.size() == 1,
           "cooldown: one turn, none for the second");
 }
 
@@ -134,19 +148,19 @@ void Bounds()
     Inbox inbox;
     Reader reader;
     for (uint32_t bot = 1; bot <= 4; ++bot)
-        inbox.Push(7, Make(bot, Kind::Level, Scope::Say, T0));
-    OllamaStarters::Pass pass = reader.Take(7, inbox.Since(7, 0), T0 + 1, 1, 2, Idle);
+        inbox.Push(7, Make(bot, Kind::Answer, Scope::Say, T0));
+    OllamaStarters::Pass pass = Read(reader, 7, inbox.Since(7, 0), T0 + 1, 1, 2);
     Check(pass.turns.size() == 1 && pass.capped == 3, "cap: one in flight, cap 2: one more turn, three capped");
 
-    inbox.Push(7, Make(5, Kind::Level, Scope::Say, T0));
-    inbox.Push(7, Make(6, Kind::Level, Scope::Say, T0));
+    inbox.Push(7, Make(5, Kind::Answer, Scope::Say, T0));
+    inbox.Push(7, Make(6, Kind::Answer, Scope::Say, T0));
     inbox.Push(7, Make(6, Kind::Kill, Scope::Say, T0));
-    pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + 1, 0, 8, [](uint32_t bot) { return bot == 5; });
+    pass = Read(reader, 7, inbox.Since(7, reader.Mark(7)), T0 + 1, 0, 8, [](uint32_t bot) { return bot == 5; });
     Check(pass.turns.size() == 1 && pass.turns[0].bot == 6 && pass.busy == 2,
           "busy: a busy bot and a bot's second offer in one pass make no turn");
 
     inbox.Push(7, Make(9, Kind::Level, Scope::Say, T0));
-    pass = reader.Take(7, inbox.Since(7, reader.Mark(7)), T0 + OllamaStarters::STALE_MS + 1, 0, 8, Idle);
+    pass = Read(reader, 7, inbox.Since(7, reader.Mark(7)), T0 + OllamaStarters::STALE_MS + 1, 0, 8);
     Check(pass.turns.empty() && pass.stale == 1, "stale: an old entry makes no turn");
 
     inbox.Push(7, Make(9, Kind::Answer, Scope::Whisper, T0, std::string(200, 'x')));
@@ -158,6 +172,116 @@ void Bounds()
 
     reader.Retain({8});
     Check(reader.Mark(7) == 0, "reader: a listener gone forgets its mark");
+}
+
+void Grouping()
+{
+    Reader reader;
+    Inbox inbox;
+    for (uint32_t bot = 1; bot <= 3; ++bot)
+        inbox.Push(7, Make(bot, Kind::Quest, Scope::Say, T0));
+    OllamaStarters::Pass pass = Read(reader, 7, inbox.Since(7, 0), T0 + 1, 0, 8);
+    Check(pass.turns.size() == 1 && pass.turns[0].bot == 1 && pass.grouped == 2,
+          "group: three bots with one cause, one turn");
+
+    inbox.Push(8, Make(4, Kind::Quest, Scope::Say, T0 + 2));
+    pass = Read(reader, 8, inbox.Since(8, 0), T0 + 2, 0, 8);
+    Check(pass.turns.empty() && pass.grouped == 1, "group: a later offer of the cause in the window stays silent");
+    inbox.Push(7, Make(4, Kind::Quest, Scope::Party, T0 + 3));
+    inbox.Push(7, Make(5, Kind::Kill, Scope::Say, T0 + 3));
+    pass = Read(reader, 7, inbox.Since(7, reader.Mark(7)), T0 + 3, 0, 8);
+    Check(pass.turns.size() == 2, "group: another scope and another kind are other causes");
+    uint64_t const later = T0 + 1 + OllamaStarters::STALE_MS;
+    inbox.Push(7, Make(6, Kind::Quest, Scope::Say, later));
+    Check(Read(reader, 7, inbox.Since(7, reader.Mark(7)), later, 0, 8).turns.size() == 1,
+          "group: after the window the cause is new");
+
+    Reader other;
+    Inbox busy;
+    busy.Push(7, Make(1, Kind::Loot, Scope::Say, T0));
+    busy.Push(7, Make(2, Kind::Loot, Scope::Say, T0));
+    pass = Read(other, 7, busy.Since(7, 0), T0, 0, 8, [](uint32_t bot) { return bot == 1; });
+    Check(pass.turns.size() == 1 && pass.turns[0].bot == 2, "group: a busy first bot leaves it to the next");
+}
+
+void Budget()
+{
+    Reader reader;
+    Inbox inbox;
+    // Ten chatter causes and a wish behind them, cap 8
+    for (uint32_t bot = 1; bot <= 10; ++bot)
+        inbox.Push(7, Make(bot, Kind::Answer, Scope::Say, T0, std::to_string(bot)));
+    Reader asks;
+    Check(Read(asks, 7, inbox.Since(7, 0), T0, 0, 16).turns.size() == 8, "exempt: asking kinds have no budget");
+
+    Inbox chatter;
+    Kind const kinds[] = {Kind::Loot, Kind::Kill, Kind::Quest, Kind::Level, Kind::Visit, Kind::Need, Kind::Praise};
+    uint32_t bot = 0;
+    for (Kind const kind : kinds)
+        chatter.Push(7, Make(++bot, kind, Scope::Say, T0));
+    chatter.Push(7, Make(20, Kind::Wish, Scope::Say, T0));
+    OllamaStarters::Pass pass = Read(reader, 7, chatter.Since(7, 0), T0, 0, 16);
+    Check(pass.turns.size() == OllamaStarters::CHATTER_PER_MINUTE + 1 && pass.turns[0].bot == 20 &&
+              pass.budgeted == 7 - OllamaStarters::CHATTER_PER_MINUTE,
+          "budget: a minute's chatter is bounded and a wish beside it is spoken");
+
+    chatter.Push(7, Make(30, Kind::Loot, Scope::Party, T0));
+    Check(Read(reader, 7, chatter.Since(7, reader.Mark(7)), T0, 0, 16).turns.size() == 1,
+          "budget: another scope has its own");
+    uint64_t const end = T0 + OllamaStarters::CHATTER_WINDOW_MS;
+    chatter.Push(7, Make(31, Kind::Level, Scope::Say, end - 1));
+    Check(Read(reader, 7, chatter.Since(7, reader.Mark(7)), end - 1, 0, 16).turns.empty(),
+          "budget: it holds for the whole minute");
+    chatter.Push(7, Make(32, Kind::Level, Scope::Say, end));
+    Check(Read(reader, 7, chatter.Since(7, reader.Mark(7)), end, 0, 16).turns.size() == 1,
+          "budget: a minute later there is room");
+
+    Reader first;
+    Inbox full;
+    full.Push(7, Make(1, Kind::Loot, Scope::Say, T0));
+    full.Push(7, Make(2, Kind::Kill, Scope::Say, T0));
+    full.Push(7, Make(3, Kind::Wish, Scope::Say, T0));
+    pass = Read(first, 7, full.Since(7, 0), T0, 0, 1);
+    Check(pass.turns.size() == 1 && pass.turns[0].bot == 3 && pass.capped == 2,
+          "cap: an asking kind goes before chatter");
+}
+
+void WaitingLine()
+{
+    Reader reader;
+    Inbox inbox;
+    inbox.Push(7, Make(1, Kind::Loot, Scope::Say, T0));
+    inbox.Push(7, Make(2, Kind::Loot, Scope::Party, T0));
+    inbox.Push(7, Make(3, Kind::Ask, Scope::Say, T0));
+    OllamaStarters::Pass const pass = reader.Take(
+        7, inbox.Since(7, 0), T0, 0, 8, Idle, Here, [](std::string const& key) { return key == Here(Scope::Say); },
+        Opens);
+    Check(pass.turns.size() == 2 && pass.turns[0].bot == 3 && pass.turns[1].bot == 2 && pass.waiting == 1,
+          "waiting: no chatter beside a person's waiting line; an ask and another scope speak");
+}
+
+// A turn that fails to open holds no place: not the cap's, not the budget's, not its cause's
+void Failed()
+{
+    Reader reader;
+    Inbox inbox;
+    inbox.Push(7, Make(1, Kind::Answer, Scope::Say, T0));
+    inbox.Push(7, Make(2, Kind::Answer, Scope::Say, T0));
+    inbox.Push(7, Make(3, Kind::Loot, Scope::Say, T0));
+    inbox.Push(7, Make(4, Kind::Loot, Scope::Say, T0));
+    auto const even = [](OllamaStarters::Turn const& turn) { return turn.bot % 2 == 0; };
+    OllamaStarters::Pass const pass = reader.Take(7, inbox.Since(7, 0), T0, 0, 2, Idle, Here, Quiet, even);
+    Check(pass.turns.size() == 2 && pass.turns[0].bot == 2 && pass.turns[1].bot == 4 && pass.capped == 0,
+          "open: a turn that fails holds no place, the next bot of its cause speaks");
+
+    Reader again;
+    auto const never = [](OllamaStarters::Turn const&) { return false; };
+    for (uint32_t bot = 10; bot < 14; ++bot)
+        inbox.Push(8, Make(bot, Kind::Kill, Scope::Say, T0, std::to_string(bot)));
+    Check(again.Take(8, inbox.Since(8, 0), T0, 0, 2, Idle, Here, Quiet, never).turns.empty(), "open: none opens");
+    inbox.Push(8, Make(20, Kind::Kill, Scope::Say, T0));
+    Check(Read(again, 8, inbox.Since(8, again.Mark(8)), T0, 0, 2).turns.size() == 1,
+          "open: failed turns spend no budget and speak for no cause");
 }
 
 // The turn on the wire (bridge/game README, *Turns without a human line*): the cause in place of text, no speakerGuid,
@@ -267,6 +391,10 @@ int main()
     Cooldown();
     Gates();
     Bounds();
+    Grouping();
+    Budget();
+    WaitingLine();
+    Failed();
     Wire();
     Threads();
     if (g_failed)

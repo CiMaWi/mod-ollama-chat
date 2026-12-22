@@ -623,6 +623,14 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
 // GR21, world thread only: each listener's mark, and the scopes of the cause turns not yet answered.
 OllamaStarters::Reader g_starterReader;
 std::vector<OllamaBridge::WorldScope> g_causeTurns;
+// LC28b: the scopes of persons' lines not yet answered, by the module's conversation scope key
+std::vector<std::pair<std::string, OllamaBridge::WorldScope>> g_personLines;
+
+void ForgetAnsweredLines(OllamaBridge::Clock now)
+{
+    std::erase_if(g_personLines,
+                  [now](auto const& line) { return !OllamaDispatch_BridgeWorld().PendingFor(line.second, now); });
+}
 
 ChatChannelSourceLocal StarterSource(StarterRules::Scope where)
 {
@@ -651,7 +659,16 @@ uint64_t StarterNowMs()
 bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text, bool addressed,
                   std::string const& scopeKey, OllamaBridge::Watch const* wake)
 {
-    return BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, nullptr);
+    OllamaBridge::WorldScope scope;
+    if (!BridgeOpen(bot, speaker, source, text, std::string(), addressed, scopeKey, wake, &scope))
+        return false;
+
+    if (!wake)
+    {
+        ForgetAnsweredLines(OllamaBridge::Now());
+        g_personLines.emplace_back(scopeKey, std::move(scope));
+    }
+    return true;
 }
 
 void OllamaChat_BridgeStarters()
@@ -677,36 +694,49 @@ void OllamaChat_BridgeStarters()
         return std::any_of(g_causeTurns.begin(), g_causeTurns.end(),
                            [bot](WorldScope const& scope) { return scope.botGuid == bot; });
     };
+    ForgetAnsweredLines(now);
+    auto const waits = [](std::string const& key)
+    {
+        return std::any_of(g_personLines.begin(), g_personLines.end(),
+                           [&key](auto const& line) { return line.first == key; });
+    };
     for (ObjectGuid const& guid : listeners)
     {
         std::vector<StarterRules::Entry> const entries = starters.Since(guid, g_starterReader.Mark(guid.GetRawValue()));
         if (entries.empty())
             continue;
 
-        OllamaStarters::Pass const pass = g_starterReader.Take(
-            guid.GetRawValue(), entries, nowMs, static_cast<uint32_t>(g_causeTurns.size()), g_StarterTurns, busy);
         Player* listener = ObjectAccessor::FindConnectedPlayer(guid);
-        if (!BridgeHuman(listener))
-            continue;
-
-        uint32_t opened = 0;
-        for (OllamaStarters::Turn const& turn : pass.turns)
+        bool const human = BridgeHuman(listener);
+        auto const scopeKey = [listener, human](StarterRules::Scope where)
+        { return human ? BridgeWakeScopeKey(listener, StarterSource(where)) : std::string(); };
+        auto const open = [listener, human](OllamaStarters::Turn const& turn)
         {
+            if (!human)
+                return false;
+
             Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(static_cast<uint64_t>(turn.bot)));
             if (!bot || bot == listener)
-                continue;
+                return false;
 
             ChatChannelSourceLocal const source = StarterSource(turn.where);
             WorldScope scope;
             if (!BridgeOpen(bot, listener, source, std::string(), turn.cause, false,
                             BridgeWakeScopeKey(listener, source), nullptr, &scope))
-                continue;
+                return false;
 
             g_causeTurns.push_back(std::move(scope));
-            ++opened;
-        }
-        LOG_INFO("module.ollamachat", "Bridge starters for {}: {} read, {} opened, {} stale, {} busy, {} capped",
-                 listener->GetName(), entries.size(), opened, pass.stale, pass.busy, pass.capped);
+            return true;
+        };
+        OllamaStarters::Pass const pass =
+            g_starterReader.Take(guid.GetRawValue(), entries, nowMs, static_cast<uint32_t>(g_causeTurns.size()),
+                                 g_StarterTurns, busy, scopeKey, waits, open);
+        if (human)
+            LOG_INFO("module.ollamachat",
+                     "Bridge starters for {}: {} read, {} opened, {} stale, {} busy, {} capped, {} grouped, "
+                     "{} over budget, {} behind a waiting line",
+                     listener->GetName(), entries.size(), pass.turns.size(), pass.stale, pass.busy, pass.capped,
+                     pass.grouped, pass.budgeted, pass.waiting);
     }
 }
 

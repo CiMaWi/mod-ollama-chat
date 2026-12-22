@@ -16,14 +16,24 @@
 // StarterMgr, its inbox StarterInbox.h) becomes one cause turn: the bot speaks without anyone addressing it. Pure,
 // without game types, so tests/bridge-starters-selftest.cpp proves it. The world thread (OllamaChat_BridgeStarters,
 // bridge_adapter.cpp) reads each listener's entries after its mark, resolves the bot, the listener and the channel
-// and submits the turns this file picks; the workers see only the request's strings and ids. The starters' own
-// cooldowns pace the rate; here one bot gets at most one turn at a time and the module at most `cap` at once.
+// and submits the turns this file picks; the workers see only the request's strings and ids. One bot gets at most
+// one turn at a time and the module at most `cap` at once.
+//
+// LC28b: chatter (every kind but the asking ones) is bounded per scope (the module's conversation scope key):
+// - one cause (kind and sentence) offered to several bots is one spoken turn: not said again for STALE_MS;
+// - at most CHATTER_PER_MINUTE turns open in a minute;
+// - none opens while a person's line in the scope waits for its answer.
+// The asking kinds (wish, suggest, answer, ask) are exempt and are looked at first, so chatter never takes their
+// place under the cap. No router yet: the first bot offered a cause that can open speaks.
 namespace OllamaStarters
 {
 // An entry older than this is no longer something the bot "just" did (the world thread reads every tick)
 constexpr uint64_t STALE_MS = 15000;
 // OllamaChat.StarterTurns' default: the most cause turns in flight at once
 constexpr uint32_t DEFAULT_TURNS = 2;
+// The most chatter turns one scope hears in CHATTER_WINDOW_MS
+constexpr uint32_t CHATTER_PER_MINUTE = 3;
+constexpr uint64_t CHATTER_WINDOW_MS = 60000;
 
 struct Turn
 {
@@ -34,11 +44,21 @@ struct Turn
 
 struct Pass
 {
-    std::vector<Turn> turns;
-    uint32_t stale = 0;   // older than STALE_MS
-    uint32_t busy = 0;    // the bot holds a turn (its conversation, a cause turn, an earlier entry of this pass)
-    uint32_t capped = 0;  // past the cap on cause turns at once
+    std::vector<Turn> turns;  // the turns that opened
+    uint32_t stale = 0;       // older than STALE_MS
+    uint32_t busy = 0;        // the bot holds a turn (its conversation, a cause turn, an earlier turn of this pass)
+    uint32_t capped = 0;      // past the cap on cause turns at once
+    uint32_t grouped = 0;     // chatter whose cause is already spoken for
+    uint32_t budgeted = 0;    // chatter past the scope's budget
+    uint32_t waiting = 0;     // chatter dropped: a person's line in the scope waits for its answer
 };
+
+// Wish, suggest, answer and ask want something of the listener; the other kinds are chatter
+inline bool Asking(StarterRules::Kind kind)
+{
+    return kind == StarterRules::Kind::Wish || kind == StarterRules::Kind::Suggest ||
+           kind == StarterRules::Kind::Answer || kind == StarterRules::Kind::Ask;
+}
 
 // Nothing is read with the module off, without a selected bridge or with nobody online
 inline bool ShouldRead(bool moduleEnabled, bool bridgeSelected, bool online)
@@ -76,12 +96,16 @@ public:
     }
 
     // entries: the listener's entries after its mark, oldest first; inFlight: the module's cause turns not yet
-    // answered; cap: the most at once; busy(bot): the bot's conversation holds a turn. Every entry is looked at once
-    template <class Busy>
+    // answered; cap: the most at once; busy(bot): the bot's conversation holds a turn; scope(where): the listener's
+    // scope key; waits(key): a person's line in that scope waits for its answer; open(turn): submits the turn, false
+    // when it cannot. Only an opened turn counts against the cap and the budget. Every entry is looked at once
+    template <class Busy, class Scope, class Waits, class Open>
     Pass Take(uint64_t listener, std::vector<StarterRules::Entry> const& entries, uint64_t nowMs, uint32_t inFlight,
-              uint32_t cap, Busy const& busy)
+              uint32_t cap, Busy const& busy, Scope const& scope, Waits const& waits, Open const& open)
     {
         Pass pass;
+        std::vector<StarterRules::Entry const*> asking;
+        std::vector<StarterRules::Entry const*> chatter;
         uint64_t& mark = _marks[listener];
         for (StarterRules::Entry const& entry : entries)
         {
@@ -90,26 +114,67 @@ public:
 
             mark = entry.Seq;
             if (nowMs > entry.AtMs + STALE_MS)
-            {
                 ++pass.stale;
-                continue;
-            }
+            else
+                (Asking(entry.StarterKind) ? asking : chatter).push_back(&entry);
+        }
 
+        std::erase_if(_spoken, [nowMs](Spoken const& spoken) { return nowMs >= spoken.atMs + CHATTER_WINDOW_MS; });
+
+        auto const speak = [&](StarterRules::Entry const& entry)
+        {
             bool const again = std::any_of(pass.turns.begin(), pass.turns.end(),
                                            [&entry](Turn const& turn) { return turn.bot == entry.Bot; });
             if (again || busy(entry.Bot))
             {
                 ++pass.busy;
-                continue;
+                return false;
             }
 
             if (inFlight + pass.turns.size() >= cap)
             {
                 ++pass.capped;
+                return false;
+            }
+
+            Turn turn{entry.Bot, entry.Where, Cause(entry)};
+            if (!open(turn))
+                return false;
+
+            pass.turns.push_back(std::move(turn));
+            return true;
+        };
+
+        for (StarterRules::Entry const* entry : asking)
+            speak(*entry);
+
+        for (StarterRules::Entry const* entry : chatter)
+        {
+            std::string const key = scope(entry->Where);
+            if (waits(key))
+            {
+                ++pass.waiting;
                 continue;
             }
 
-            pass.turns.push_back({entry.Bot, entry.Where, Cause(entry)});
+            std::string const cause = Cause(*entry);
+            uint32_t said = 0;
+            bool known = false;
+            for (Spoken const& spoken : _spoken)
+            {
+                if (spoken.scope != key)
+                    continue;
+
+                ++said;
+                known = known || (nowMs < spoken.atMs + STALE_MS && spoken.cause == cause);
+            }
+
+            if (known)
+                ++pass.grouped;
+            else if (said >= CHATTER_PER_MINUTE)
+                ++pass.budgeted;
+            else if (speak(*entry))
+                _spoken.push_back({key, cause, nowMs});
         }
 
         return pass;
@@ -126,7 +191,16 @@ public:
     }
 
 private:
+    // A chatter turn that opened
+    struct Spoken
+    {
+        std::string scope;
+        std::string cause;
+        uint64_t atMs;
+    };
+
     std::unordered_map<uint64_t, uint64_t> _marks;
+    std::vector<Spoken> _spoken;  // at most CHATTER_PER_MINUTE per scope, the last CHATTER_WINDOW_MS
 };
 }  // namespace OllamaStarters
 

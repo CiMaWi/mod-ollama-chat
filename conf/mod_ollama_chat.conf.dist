@@ -136,7 +136,10 @@ OllamaChat.EnableWhisperReplies = 0
 #                  module sends the bridge a turn made from its sentence (speech only) and the bot says the
 #                  reply in the starter's scope (say, party, a whisper to that player, yell). The starters' own
 #                  cooldowns pace them; a starter past this cap, of a bot that already waits for an answer, or
-#                  older than 15 seconds is dropped. The channel switches above (EnableWhisperReplies,
+#                  older than 15 seconds is dropped. Chatter (every starter but a wish, a suggestion, an
+#                  ask and an answer to an invitation) is also bounded per conversation scope: one turn for one
+#                  cause however many bots had it, at most 3 turns a minute, and none while a player's line there
+#                  waits for its answer. The channel switches above (EnableWhisperReplies,
 #                  DisableForParty, DisableForSayYell) apply as to replies. 0 turns starter turns off.
 #                  Cause turns need the bridge's API engine; the subscription engine refuses them.
 #     Default:     2
