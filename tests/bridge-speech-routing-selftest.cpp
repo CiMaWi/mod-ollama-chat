@@ -196,6 +196,12 @@ OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, Ollama
 }
 bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player* player) { return player->group != nullptr; }
+void HearSide(Player* bot, std::string const& text);  // Hear, below: the persons of its side do.
+bool OllamaSayToSide(Player* bot, std::string const& text)
+{
+    HearSide(bot, text);
+    return bot->group != nullptr;
+}
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }
 
@@ -293,7 +299,10 @@ void Hear(Player* sender, Player* receiver, int source, std::string const& text)
         DeliverBridge(*again, World());
     }
 }
-
+}  // namespace
+void HearSide(Player* bot, std::string const& text) { Hear(bot, nullptr, SRC_BATTLEGROUND_LOCAL, text); }
+namespace
+{
 bool Observe(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard& guard)
 {
     guard = gameGuard;
@@ -447,6 +456,7 @@ Route const routes[] = {
     {SRC_GUILD_LOCAL, 33, SRC_GUILD_LOCAL, "guild"},
     {SRC_OFFICER_LOCAL, 33, SRC_GUILD_LOCAL, "officer"},
     {SRC_GENERAL_LOCAL, 33, SRC_GENERAL_LOCAL, "general"},
+    {SRC_BATTLEGROUND_LOCAL, 33, SRC_BATTLEGROUND_LOCAL, "battleground"},
 };
 
 // (i, ii, iv, v) Every route: the line arrives neutralized, nothing parses it, a nested delivery finds the claim
