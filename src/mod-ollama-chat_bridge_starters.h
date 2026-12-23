@@ -25,8 +25,9 @@
 // LC28b: chatter is bounded per scope (the module's conversation scope key):
 // - one cause (kind and sentence) offered to several bots is one spoken turn: not said again for STALE_MS. What is said
 //   aloud is gathered for GATHER_MS; several bots are then one question to the router, which names at most one of them;
-//   a lone bot speaks without it. Whom nobody names, says nothing;
-// - at most CHATTER_PER_MINUTE turns open in a minute;
+//   a lone bot speaks without it. Whom nobody names, says nothing, and the cause is not asked about or said again for
+//   STALE_MS either;
+// - at most CHATTER_PER_MINUTE turns open in a minute, and as many questions are asked, whatever their answers;
 // - none opens while a person's line in the scope waits for its answer.
 // A question out holds its place in the budget and, against other chatter, under the cap.
 namespace OllamaStarters
@@ -285,8 +286,15 @@ public:
                     pass.capped += static_cast<uint32_t>(turns.size());
                     return;
                 }
+                if (turns.size() > 1 && Questions(key, nowMs) >= CHATTER_PER_MINUTE)
+                {
+                    pass.budgeted += static_cast<uint32_t>(turns.size());
+                    return;
+                }
                 if (turns.size() > 1 && ask(++_lastAsk, turns))
                 {
+                    std::erase_if(_put, [nowMs](Put const& put) { return nowMs >= put.atMs + CHATTER_WINDOW_MS; });
+                    _put.push_back({key, cause, nowMs});
                     ++pass.asked;
                     pass.grouped += static_cast<uint32_t>(turns.size()) - 1;
                     _asks.push_back({_lastAsk, std::move(turns)});
@@ -354,8 +362,12 @@ public:
         return "opened";
     }
 
-    // The questions out are dropped with the bridge and never answered
-    void ForgetQuestions() { _asks.clear(); }
+    // The questions out are dropped with the bridge and never answered; their causes may be asked about again
+    void ForgetQuestions()
+    {
+        _asks.clear();
+        _put.clear();
+    }
 
     // The budget the answers between bots share
     Chatter& Said() { return _said; }
@@ -400,12 +412,29 @@ private:
         std::vector<Turn> turns;
     };
 
-    // Whether the cause has its speaker, or the router is choosing one
+    // A question of the last minute, answered or not
+    struct Put
+    {
+        std::string scope;
+        std::string cause;
+        uint64_t atMs;
+    };
+
+    // Whether the cause has its speaker, or the router is choosing one or just did, also when it chose nobody
     bool Claimed(std::string const& key, std::string const& cause, uint64_t nowMs) const
     {
         return _said.Spoken(key, cause, nowMs) ||
+               std::any_of(_put.begin(), _put.end(), [&](Put const& put)
+                           { return put.scope == key && put.cause == cause && nowMs < put.atMs + STALE_MS; }) ||
                std::any_of(_asks.begin(), _asks.end(), [&](Question const& ask)
                            { return ask.turns.front().scopeKey == key && ask.turns.front().cause == cause; });
+    }
+
+    uint32_t Questions(std::string const& key, uint64_t nowMs) const
+    {
+        return static_cast<uint32_t>(
+            std::count_if(_put.begin(), _put.end(),
+                          [&](Put const& put) { return put.scope == key && nowMs < put.atMs + CHATTER_WINDOW_MS; }));
     }
 
     // The questions out in the scope
@@ -459,6 +488,7 @@ private:
     std::unordered_map<uint64_t, std::vector<Waiting>> _waiting;
     std::unordered_map<uint64_t, std::vector<Group>> _groups;
     std::vector<Question> _asks;
+    std::vector<Put> _put;  // at most CHATTER_PER_MINUTE per scope
     uint64_t _lastAsk = 0;
     Chatter _said;
 };

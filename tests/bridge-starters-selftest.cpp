@@ -607,14 +607,39 @@ void Routed()
         f.Take(bots({1, 2}));
         Check(f.Answer(0) == "nobody" && f.spoke.empty(), "route: none is silence");
         Check(!f.reader.Said().Count(Here(Scope::Say), T0 + 2000), "route: and holds no place");
-        f.Take(bots({1, 2}, Kind::Kill, T0 + 2000), T0 + 3000);
-        Check(f.put.size() == 2 && f.Answer(9, T0 + 3500) == "nobody", "route: a stranger's name is nobody");
-        f.Take(bots({1, 2}, Kind::Kill, T0 + 4000), T0 + 5000);
+        Check(f.Take(bots({3}, Kind::Kill, T0 + 2000), T0 + 3000).grouped == 1 && f.spoke.empty(),
+              "route: nor does a straggler say what the router gave to nobody");
+        f.Take(bots({1, 2}, Kind::Kill, T0 + 3000), T0 + 4000);
+        Check(f.put.size() == 1, "route: and it is not asked about again");
+        uint64_t again = T0 + OllamaStarters::STALE_MS;
+        f.Take(bots({1, 2}, Kind::Kill, again - 1000), again);
+        Check(f.put.size() == 2 && f.Answer(9, again + 500) == "nobody", "route: a stranger's name is nobody");
+        again += OllamaStarters::STALE_MS;
+        f.Take(bots({1, 2}, Kind::Kill, again - 1000), again);
         f.reader.ForgetQuestions();
-        Check(f.Answer(1, T0 + 5500) == "forgotten" && f.spoke.empty(), "route: a question gone with its bridge");
+        Check(f.Answer(1, again + 500) == "forgotten" && f.spoke.empty(), "route: a question gone with its bridge");
         uint64_t const old = f.id;
-        f.Take(bots({1, 2}, Kind::Kill, T0 + 5000), T0 + 6000);
-        Check(f.id != old, "route: its id is not used again");
+        f.Take(bots({1, 2}, Kind::Kill, again), again + 1000);
+        Check(f.id != old, "route: its id is not used again, and its cause is let go");
+    }
+    {
+        // Questions cost as much as lines: whatever the router answers, a minute asks no more than it may say
+        Fixture f;
+        for (Kind const kind : {Kind::Loot, Kind::Kill, Kind::Quest})
+        {
+            f.Take(bots({1, 2}, kind));
+            Check(f.Answer(0) == "nobody", "route: nobody is named");
+        }
+        OllamaStarters::Pass pass = f.Take(bots({1, 2}, Kind::Level, T0 + 2000), T0 + 3000);
+        Check(f.put.size() == OllamaStarters::CHATTER_PER_MINUTE && pass.budgeted == 2 && f.spoke.empty(),
+              "route: the minute's questions are spent");
+        f.Take(bots({1}, Kind::Visit, T0 + 2000), T0 + 3000);
+        Check(f.spoke == Bots{1}, "route: a lone bot, who needs none, speaks");
+        uint64_t const next = T0 + OllamaStarters::CHATTER_WINDOW_MS;
+        f.Take(bots({1, 2}, Kind::Level, next - 1001), next - 1);
+        Check(f.put.size() == OllamaStarters::CHATTER_PER_MINUTE, "route: until the minute is over");
+        f.Take(bots({1, 2}, Kind::Level, next - 1000), next);
+        Check(f.put.size() == OllamaStarters::CHATTER_PER_MINUTE + 1, "route: then it asks again");
     }
     {
         Fixture f;
