@@ -1115,6 +1115,20 @@ void AnnounceTests()
     OllamaChat_BridgeStarters();
     Check(g_queue.empty() && starterRows == std::vector<std::string>{"unheard"}, "GR28b: one that ran out is unheard");
 
+    // One that needs somebody between maps waits like a busy one, and is written as unheard when it runs out
+    starterRows.clear();
+    for (std::size_t const away : {std::size_t{1}, std::size_t{0}})
+    {
+        players[away].inWorld = false;
+        offer(Kind::Answer, 0);
+        OllamaChat_BridgeStarters();
+        Check(g_queue.empty() && starterRows.empty(), "an announcement waits for a loading screen");
+        players[away].inWorld = true;
+        OllamaChat_BridgeStarters();
+        Check(g_queue.size() == 1, "and is sent after it");
+        answerAll();
+    }
+
     // GR23a: a party member hears an announcement at any distance; chatter and a human's line keep the radius
     starterRows.clear();
     players[2].visible = false;
