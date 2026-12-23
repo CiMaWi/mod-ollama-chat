@@ -82,6 +82,8 @@ struct DispatchGuard
     bool nonRaid = false;
 };
 
+// LC24: only a party line needs its group unchanged. In a direct line the answer itself may change it (the bot joins
+// the speaker), and playerbots refuses an act whose captured group no longer matches.
 bool DispatchGuardCurrent(WorldTicket const& ticket, DispatchGuard const& captured, DispatchGuard const& current,
                           Clock now);
 

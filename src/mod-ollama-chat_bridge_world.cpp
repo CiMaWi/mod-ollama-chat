@@ -459,17 +459,17 @@ bool DispatchGuardCurrent(WorldTicket const& ticket, DispatchGuard const& captur
         !captured.authority || !captured.perceptible || !captured.audienceOnline ||
         current.source == DispatchSource::Unsupported || current.source != captured.source ||
         current.place != captured.place || !current.speakerGuid || current.speakerGuid != captured.speakerGuid ||
-        current.speakerGuid != ticket.request.input.speakerGuid || current.groupGuid != captured.groupGuid ||
-        current.mapId != captured.mapId || current.instanceId != captured.instanceId || !current.phaseMask ||
-        current.phaseMask != captured.phaseMask || current.audience != captured.audience || current.audience.empty() ||
-        current.audience.size() > 40 || !std::is_sorted(current.audience.begin(), current.audience.end()) ||
-        current.audience.front() == 0 ||
+        current.speakerGuid != ticket.request.input.speakerGuid || current.mapId != captured.mapId ||
+        current.instanceId != captured.instanceId || !current.phaseMask || current.phaseMask != captured.phaseMask ||
+        current.audience != captured.audience || current.audience.empty() || current.audience.size() > 40 ||
+        !std::is_sorted(current.audience.begin(), current.audience.end()) || current.audience.front() == 0 ||
         std::adjacent_find(current.audience.begin(), current.audience.end()) != current.audience.end() ||
         !std::binary_search(current.audience.begin(), current.audience.end(), current.speakerGuid) ||
         !std::binary_search(current.audience.begin(), current.audience.end(), ticket.request.botGuid))
         return false;
     if (current.source == DispatchSource::Party)
-        return current.groupGuid && current.nonRaid && captured.nonRaid && ticket.scope.channel == "party";
+        return current.groupGuid && current.groupGuid == captured.groupGuid && current.nonRaid && captured.nonRaid &&
+               ticket.scope.channel == "party";
     return ticket.scope.channel == "direct";
 }
 

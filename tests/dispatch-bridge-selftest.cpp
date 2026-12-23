@@ -597,7 +597,9 @@ bool Submit(bool addressed = true, std::string memory = {}, int64_t lifetimeMs =
     request.botGuid = gameGuard.scope.botGuid;  // 11 except in the DS.14 silent tests (one bot per command).
     request.targetGuid = 33;
     request.botName = "Bot";
-    request.source = gameGuard.source == OllamaBridge::DispatchSource::Say ? SRC_SAY_LOCAL : SRC_PARTY_LOCAL;
+    request.source = gameGuard.source == OllamaBridge::DispatchSource::Say       ? SRC_SAY_LOCAL
+                     : gameGuard.source == OllamaBridge::DispatchSource::Whisper ? SRC_WHISPER_LOCAL
+                                                                                 : SRC_PARTY_LOCAL;
     request.directAddress = addressed;
     request.scopeKey = "party-99";
     OllamaBridge::Context input;
@@ -682,6 +684,42 @@ void GuardTests()
     Check(g_bridgeWorld.ObserveScope(gameGuard.scope, OllamaBridge::Now()), "say scope observed");
     Check(!Submit(false) && g_queue.empty(), "a say that is not addressed needs a reason");
     Check(Submit(), "an addressed say needs none");
+}
+
+// LC24: a bot that joins the asker's group (or leaves one) in its answer still says its line; a party line needs its
+// group unchanged.
+void GroupChangeTests()
+{
+    using OllamaBridge::DispatchSource;
+    for (auto const source : {DispatchSource::Whisper, DispatchSource::Say, DispatchSource::Party})
+    {
+        bool const party = source == DispatchSource::Party;
+        for (auto const& [before, after] : {std::pair{0u, 99u}, std::pair{99u, 0u}, std::pair{99u, 100u}})
+        {
+            if (party && !before)
+                continue;  // No party line without a group.
+            Reset();
+            gameGuard.source = source;
+            gameGuard.groupGuid = before;
+            gameGuard.nonRaid = before != 0;
+            if (!party)
+            {
+                gameGuard.scope.channel = "direct";
+                gameGuard.scope.contextId = "direct-33";
+                gameGuard.audience = {11, 33};
+                Check(g_bridgeWorld.ObserveScope(gameGuard.scope, OllamaBridge::Now()), "direct scope observed");
+            }
+            Check(Submit(), "group change: the line is admitted");
+            auto done = Finish();
+            gameGuard.groupGuid = after;
+            gameGuard.nonRaid = after != 0;
+            bool const prepared = PrepareBridge(done);
+            Check(prepared == !party, "group change: only a party line is dropped");
+            if (prepared)
+                DeliverBridge(done, {});
+            Check(routeCalls == (party ? 0u : 1u), "group change: the words of a direct line arrive once");
+        }
+    }
 }
 
 void AdmissionTests()
@@ -3073,6 +3111,7 @@ int main()
     try
     {
         GuardTests();
+        GroupChangeTests();
         AdmissionTests();
         CapacityTests();
         PublicationTest();
