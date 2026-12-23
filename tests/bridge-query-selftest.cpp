@@ -22,6 +22,7 @@ struct EffectPhase
 namespace
 {
 using namespace OllamaBridge;
+using PlayerbotBridge::BotStateTopic;
 using Json = nlohmann::json;
 unsigned checks = 0;
 void Check(bool condition, char const* label)
@@ -87,9 +88,9 @@ struct Source : QueryWorldSource
     bool topicReadable = true;
     unsigned topicReads = 0;
     uint64_t topicBot = 0;
-    StateTopic topicAsked = StateTopic::Inventory;
+    BotStateTopic topicAsked = BotStateTopic::Inventory;
     std::string topicPlace = "unread";
-    bool ReadTopic(WorldTicket const& ticket, StateTopic topic, std::string const& place,
+    bool ReadTopic(WorldTicket const& ticket, BotStateTopic topic, std::string const& place,
                    std::vector<StateEntry>& entries) override
     {
         ++topicReads;
@@ -98,6 +99,15 @@ struct Source : QueryWorldSource
         topicPlace = place;
         entries = topicEntries;
         return topicReadable;
+    }
+    // LC20c: the bot's one permanent event.
+    PlayerbotBridge::PastEvent past;
+    uint64_t pastBot = 0;
+    bool ReadPast(WorldTicket const& ticket, uint32_t eventId, PlayerbotBridge::PastEvent& event) override
+    {
+        pastBot = ticket.scope.botGuid;
+        event = past;
+        return eventId == past.eventId;
     }
     // J6e-c: the bot's watch facts (J5f reader), read only with the post-map-join phase.
     WatchFacts watchFacts{true, true, 2};
@@ -356,7 +366,7 @@ void TopicPublication()
     Check(json.at("type") == "query.result" && json.at("topic") == "cooldowns" && json.at("entries").size() == 1 &&
               json.at("entries").at(0).at("seconds") == 1800,
           "source entries filtered into the topic result");
-    Check(f.source.topicReads == 1 && f.source.topicBot == 11 && f.source.topicAsked == StateTopic::Cooldowns &&
+    Check(f.source.topicReads == 1 && f.source.topicBot == 11 && f.source.topicAsked == BotStateTopic::Cooldowns &&
               f.source.topicPlace.empty(),
           "the route's own bot read once for the asked topic, with no place");
     Check(f.source.resolves == 0, "a topic reads no other unit");
@@ -375,7 +385,7 @@ void TopicPublication()
               json.at("entries").size() == 2 && json.at("entries").at(0).at("row") == "total" &&
               json.at("entries").at(1).at("row") == "leg" && json.at("entries").at(0).at("value") == 95,
           "a route result carries its rows");
-    Check(f.source.topicReads == 3 && f.source.topicAsked == StateTopic::Route && f.source.topicPlace == "Goldshire",
+    Check(f.source.topicReads == 3 && f.source.topicAsked == BotStateTopic::Route && f.source.topicPlace == "Goldshire",
           "the route place reaches the source read");
     packet = ask("topic-6", "route");
     Check(packet && packet->error == ChannelError::Invalid && f.source.topicReads == 3,
@@ -384,6 +394,38 @@ void TopicPublication()
     packet = ask("topic-4", "quests");
     Check(packet && packet->error == ChannelError::Stale && packet->body.empty() && f.source.topicReads == 3,
           "a stale route reads nothing and is answered stale");
+}
+
+// LC20c: a past_event query on the real channel reads the route's own bot through the source; an id it has no
+// permanent row of answers unavailable.
+void PastPublication()
+{
+    Fixture f;
+    f.source.past = {1207, "kill", "You slew Hogger.", 3, {{11, "Fixture", {}, ""}, {12, "Aldric", {}, ""}}};
+    auto const ask = [&f](QueryWorldSource* source, std::string const& id, uint32_t eventId)
+    {
+        WorldChannel channel{f.world, [&f](WorldTicket const& ticket, DispatchGuard& guard)
+                             { return f.source.Observe(ticket, guard); }, [&f] { return f.now; }, source};
+        channel.Configure(true);
+        Check(channel.Activate() && channel.Register(f.ticket, f.source.guard), "past channel route");
+        auto wire = Json::parse(f.GroupQuery(id));
+        wire["query"] = "past_event";
+        wire["eventId"] = eventId;
+        auto const receipt = std::make_shared<ChannelAnswer>();
+        Check(channel.Receive(f.ticket.request.requestId, wire.dump(), receipt) == ChannelError::None,
+              "past_event query received");
+        channel.Update();
+        std::unique_ptr<ChannelPacket> packet;
+        receipt->Wait(std::chrono::steady_clock::now(), packet);
+        Check(packet && packet->error == ChannelError::None, "past_event answered");
+        return Json::parse(packet->body);
+    };
+    auto const answer = ask(&f.source, "past-1", 1207);
+    Check(answer.at("type") == "query.result" && answer.at("event").at("participants").size() == 2 &&
+              answer.at("event").at("participants").at(1).at("guid") == "12" && f.source.pastBot == 11,
+          "the route's own bot's event with its participants");
+    Check(ask(&f.source, "past-2", 1208).at("code") == "unavailable", "a missing row answers unavailable");
+    Check(ask(nullptr, "past-3", 1207).at("code") == "unavailable", "without a source it answers unavailable");
 }
 
 // LC3: a catalogue query on the real channel answers the installed index on the world update and reads no unit;
@@ -571,6 +613,7 @@ int main()
         Bounds();
         TopicPublication();
         CataloguePublication();
+        PastPublication();
         WatchArming();
         IdleMode();
         std::cout << "PASS " << checks << " production filtered query/event helper checks\n";

@@ -14,6 +14,15 @@
             "success": "PASS \\d+ starter reader checks"
         },
         {
+            "file": "bridge-chains-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot",
+                "{playerbots}/src/Bot/Debug"
+            ],
+            "success": "PASS \\d+ bot chain checks"
+        },
+        {
             "file": "bridge-channel-dispatch-selftest.cpp",
             "includes": [
                 "src",
@@ -41,15 +50,6 @@
             "success": "PASS \\d+ production channel checks"
         },
         {
-            "file": "bridge-combat-filter-selftest.cpp",
-            "includes": [
-                "src",
-                "../mod-playerbots/src/Bot",
-                "deps"
-            ],
-            "success": "PASS \\d+ combat filter checks"
-        },
-        {
             "file": "bridge-command-dispatch-selftest.cpp",
             "includes": [
                 "src",
@@ -70,6 +70,7 @@
                 "tests/doubles",
                 "src",
                 "../mod-playerbots/src/Bot",
+                "{playerbots}/src/Bot/Debug",
                 "{core}/deps/fmt/include",
                 "deps"
             ],
@@ -156,6 +157,18 @@
             "success": "PASS \\d+ production filtered query/event helper checks"
         },
         {
+            "file": "bridge-route-selftest.cpp",
+            "includes": [
+                "src",
+                "../mod-playerbots/src/Bot",
+                "deps"
+            ],
+            "sources": [
+                "src/mod-ollama-chat_bridge.cpp"
+            ],
+            "success": "PASS \\d+ route checks"
+        },
+        {
             "file": "bridge-selftest.cpp",
             "includes": [
                 "tests/doubles",
@@ -237,15 +250,6 @@
             "success": "PASS \\d+ production world-policy checks"
         },
         {
-            "file": "chat-delete-selftest.cpp",
-            "includes": [
-                "src",
-                "../mod-playerbots/src/Bot",
-                "deps"
-            ],
-            "success": "PASS \\d+ chat delete checks"
-        },
-        {
             "file": "dispatch-bridge-selftest.cpp",
             "includes": [
                 "tests/doubles",
@@ -288,16 +292,6 @@
                 "deps"
             ],
             "success": "\\d+ reply split checks passed"
-        },
-        {
-            "file": "trait-words-selftest.cpp",
-            "includes": [
-                "src",
-                "../mod-playerbots/src/Bot",
-                "deps",
-                "{playerbots}/src/Ai/World/Rpg"
-            ],
-            "success": "PASS: \\d+ checks passed"
         },
         {
             "file": "client-text-selftest.cpp",

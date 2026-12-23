@@ -194,7 +194,7 @@ ChannelError WorldChannel::Receive(std::string_view route, std::string_view body
 
 ChannelError WorldChannel::Finish(ChannelEnvelope const& envelope, std::string const& commandId, ChannelOutcome outcome,
                                   WorldScope const& scope, Clock now, std::string& body, CommandRefusal refusal,
-                                  std::span<ChannelStep const> steps, std::span<ChannelStepResult const> ran)
+                                  std::span<PlayerbotBridge::Order const> steps, std::span<ChannelStepResult const> ran)
 {
     ++(outcome == ChannelOutcome::Applied  ? _stats.applied
        : outcome == ChannelOutcome::Failed ? _stats.failed
@@ -269,6 +269,7 @@ ChannelError WorldChannel::Arm(Binding const& binding, ChannelEnvelope const& en
     entry.botGuid = ticket.scope.botGuid;
     entry.partnerGuid = ticket.scope.controllerGuid;
     entry.source = binding.guard.source;
+    entry.place = binding.guard.place;
     entry.channel = ticket.scope.channel;
     entry.contextId = ticket.scope.contextId;
     entry.condition = watch.condition;
@@ -314,6 +315,13 @@ ChannelError WorldChannel::Read(Binding const& binding, ChannelEnvelope const& e
         std::vector<StateEntry> entries;
         return _source && _source->ReadTopic(ticket, query.topic, query.place, entries)
                    ? _policy.FinishTopic(envelope, ticket.scope, query.topic, entries, _clock(), body)
+                   : unavailable();
+    }
+    if (query.kind == QueryKind::PastEvent)
+    {
+        PlayerbotBridge::PastEvent event;
+        return _source && _source->ReadPast(ticket, query.eventId, event)
+                   ? _policy.FinishPastEvent(envelope, ticket.scope, event, _clock(), body)
                    : unavailable();
     }
     std::vector<Participant> units;
@@ -429,25 +437,39 @@ DispatchSlot DispatchSlot::Acquire()
 
 std::size_t DispatchSlot::Used() { return _used.load(); }
 
+namespace
+{
+// A person speaks, or (LC29c) a person in the audience hears a bot's answer to another bot, by speech only
+bool ForAPerson(DispatchGuard const& guard, Context const& input)
+{
+    if (input.speakerBot.empty())
+        return guard.humanSpeaker;
+    return !guard.humanSpeaker && input.speechOnly && guard.source != DispatchSource::Whisper &&
+           guard.hearerGuid != guard.speakerGuid && guard.hearerGuid != guard.scope.botGuid &&
+           std::binary_search(guard.audience.begin(), guard.audience.end(), guard.hearerGuid);
+}
+}  // namespace
+
 bool DispatchGuardCurrent(WorldTicket const& ticket, DispatchGuard const& captured, DispatchGuard const& current,
                           Clock now)
 {
     if (!ticket.generation || Expired(ticket.request.deadline, now) || !(ticket.scope == captured.scope) ||
-        !(captured.scope == current.scope) || !current.humanSpeaker || !current.authority || !current.perceptible ||
-        !current.audienceOnline || !captured.humanSpeaker || !captured.authority || !captured.perceptible ||
-        !captured.audienceOnline || current.source == DispatchSource::Unsupported ||
-        current.source != captured.source || !current.speakerGuid || current.speakerGuid != captured.speakerGuid ||
-        current.speakerGuid != ticket.request.input.speakerGuid || current.groupGuid != captured.groupGuid ||
-        current.mapId != captured.mapId || current.instanceId != captured.instanceId || !current.phaseMask ||
-        current.phaseMask != captured.phaseMask || current.audience != captured.audience || current.audience.empty() ||
-        current.audience.size() > 40 || !std::is_sorted(current.audience.begin(), current.audience.end()) ||
-        current.audience.front() == 0 ||
+        !(captured.scope == current.scope) || !ForAPerson(current, ticket.request.input) || !current.authority ||
+        !current.perceptible || !current.audienceOnline || !ForAPerson(captured, ticket.request.input) ||
+        !captured.authority || !captured.perceptible || !captured.audienceOnline ||
+        current.source == DispatchSource::Unsupported || current.source != captured.source ||
+        current.place != captured.place || !current.speakerGuid || current.speakerGuid != captured.speakerGuid ||
+        current.speakerGuid != ticket.request.input.speakerGuid || current.mapId != captured.mapId ||
+        current.instanceId != captured.instanceId || !current.phaseMask || current.phaseMask != captured.phaseMask ||
+        current.audience != captured.audience || current.audience.empty() || current.audience.size() > 40 ||
+        !std::is_sorted(current.audience.begin(), current.audience.end()) || current.audience.front() == 0 ||
         std::adjacent_find(current.audience.begin(), current.audience.end()) != current.audience.end() ||
         !std::binary_search(current.audience.begin(), current.audience.end(), current.speakerGuid) ||
         !std::binary_search(current.audience.begin(), current.audience.end(), ticket.request.botGuid))
         return false;
     if (current.source == DispatchSource::Party)
-        return current.groupGuid && current.nonRaid && captured.nonRaid && ticket.scope.channel == "party";
+        return current.groupGuid && current.groupGuid == captured.groupGuid && current.nonRaid && captured.nonRaid &&
+               ticket.scope.channel == "party";
     return ticket.scope.channel == "direct";
 }
 
@@ -458,7 +480,7 @@ bool SameScopeAndAudience(BindingCapture const& bound, BindingCapture const& cur
     return was.scope.instance == now.scope.instance && was.scope.provider == now.scope.provider &&
            was.scope.epoch == now.scope.epoch && was.scope.botGuid == now.scope.botGuid &&
            was.scope.controllerGuid == now.scope.controllerGuid && was.scope.channel == now.scope.channel &&
-           was.scope.contextId == now.scope.contextId && was.source == now.source &&
+           was.scope.contextId == now.scope.contextId && was.source == now.source && was.place == now.place &&
            was.speakerGuid == now.speakerGuid &&
            (was.source != DispatchSource::Party || was.groupGuid == now.groupGuid) && was.audience == now.audience;
 }

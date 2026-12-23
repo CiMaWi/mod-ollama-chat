@@ -44,7 +44,6 @@ public:
     virtual bool OnPlayerCanUseChat(Player*, uint32_t, uint32_t, std::string&, Guild*) = 0;
     virtual bool OnPlayerCanUseChat(Player*, uint32_t, uint32_t, std::string&, Channel*) = 0;
     virtual void OnPlayerLogout(Player*) = 0;
-    virtual void OnPlayerTextEmote(Player*, uint32, uint32, ObjectGuid) = 0;
 };
 
 #endif  // OLLAMA_SELFTEST_SCRIPT_MGR_H

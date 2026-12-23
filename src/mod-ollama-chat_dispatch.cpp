@@ -2,11 +2,8 @@
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_bridge_listener.h"
 #include "mod-ollama-chat_config.h"
-#include "mod-ollama-chat_expression.h"
-#include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_reply_split.h"
 #include "mod-ollama-chat_response.h"
-#include "mod-ollama-chat-utilities.h"
 #include "mod-ollama-chat_world.h"
 
 #include "CellImpl.h"
@@ -33,6 +30,7 @@
 #include <deque>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -40,10 +38,19 @@ namespace
 {
     using Clock = std::chrono::steady_clock;
 
+    // LC25b: a question to the router. Workers fill the result; only the world thread calls done.
+    struct RouteWork
+    {
+        OllamaBridge::RouteRequest request;
+        OllamaRouteDone done;
+        OllamaBridge::RouteResult result;
+    };
+
     struct Task
     {
         OllamaBridge::DispatchSlot bridgeSlot;
-        OllamaChatRequest request;
+        OllamaChatRequest request;       // Of a route only bridgeGeneration and bridgeSettings.
+        std::optional<RouteWork> route;  // Set: a route, no generation.
     };
 
     struct Completion
@@ -52,6 +59,7 @@ namespace
         OllamaBridge::WorldOutcome bridgeOutcome = OllamaBridge::WorldOutcome::Cancelled;
         bool bridgePrepared = false;
         OllamaChatRequest request;
+        std::optional<RouteWork> route;
         std::string       text;
         std::string secondText;  // LC10: the bridge reply's second chat message, empty for one message.
         Clock::time_point deliverAt;
@@ -96,7 +104,6 @@ OllamaBridge::WorldChannel g_bridgeChannel(g_bridgeWorld,
     std::atomic<uint64_t> g_totalSubmitted{ 0 };
     std::atomic<uint64_t> g_totalDelivered{ 0 };
     std::atomic<uint64_t> g_droppedQueueFull{ 0 };
-    std::atomic<uint64_t> g_droppedEmpty{ 0 };
     std::atomic<uint64_t> g_totalFailed{ 0 };
 
     std::mutex  g_errorMutex;
@@ -123,8 +130,50 @@ OllamaBridge::WorldChannel g_bridgeChannel(g_bridgeWorld,
         return WorldOutcome::Unavailable;
     }
 
+    // Dropped when the bridge was retired meanwhile.
+    void Publish(Completion completion)
+    {
+        std::lock_guard<std::mutex> lock(g_doneMutex);
+        if (completion.request.bridgeGeneration == g_bridgeGeneration.load())
+            g_done.push_back(std::move(completion));
+    }
+
+    // Always publishes, so the name check runs when the router fails.
+    void PublishRoute(Task& task, OllamaBridge::RouteResult result)
+    {
+        Completion completion;
+        completion.bridgeSlot = std::move(task.bridgeSlot);
+        completion.request = std::move(task.request);
+        completion.route = std::move(task.route);
+        completion.route->result = std::move(result);
+        completion.deliverAt = Clock::now();
+        Publish(std::move(completion));
+    }
+
+    void RunRouteTask(Task& task)
+    {
+        if (task.request.bridgeGeneration != g_bridgeGeneration.load())
+            return;
+        OllamaBridge::RouteResult result;
+        try
+        {
+            result = QueryOllamaRoute(task.request.bridgeSettings, task.route->request);
+        }
+        catch (...)
+        {
+            result = {};
+            result.error = "bridge_unavailable";
+        }
+        PublishRoute(task, std::move(result));
+    }
+
 void RunBridgeTask(Task& task)
 {
+    if (task.route)
+    {
+        RunRouteTask(task);
+        return;
+    }
     Completion completion;
     completion.bridgeSlot = std::move(task.bridgeSlot);
     completion.request = std::move(task.request);
@@ -142,10 +191,8 @@ void RunBridgeTask(Task& task)
     {
         completion.bridgeOutcome = OllamaBridge::WorldOutcome::Unavailable;
     }
-    // No cleanup, expression, filter, typing or reloadable config reads on this worker path.
-    std::lock_guard<std::mutex> lock(g_doneMutex);
-    if (completion.request.bridgeGeneration == g_bridgeGeneration.load())
-        g_done.push_back(std::move(completion));
+    // No cleanup, filter, typing or reloadable config reads on this worker path.
+    Publish(std::move(completion));
 }
 
     void WorkerLoop()
@@ -196,6 +243,9 @@ void RunBridgeTask(Task& task)
 
     // --- delivery (world thread only) -------------------------------------
 
+// One fresh capture of the reply's conversation against the one it was asked in: who hears, sees and commands the bot
+// now. A reply is captured twice (CN4b): when it is prepared and when it is due. Between a capture and the effects it
+// allows only plain code of the same world tick runs.
 bool BridgeCurrent(Completion const& c)
 {
     OllamaBridge::DispatchGuard current;
@@ -206,6 +256,16 @@ bool BridgeCurrent(Completion const& c)
     return c.request.bridgeGeneration == g_bridgeGeneration.load() &&
            g_bridgeWorld.Current(c.request.bridgeTicket, now) &&
            OllamaBridge::DispatchGuardCurrent(c.request.bridgeTicket, c.request.bridgeGuard, current, now);
+}
+
+// Whether a failed answer is owed the outage line: to whoever was spoken to. A bot that has an open line only because
+// nobody else heard it stays silent, as when the router fails (LC.1); there only the line's name or the router tells.
+bool OwesOutage(OllamaChatRequest const& request)
+{
+    auto const& input = request.bridgeTicket.request.input;
+    return request.directAddress &&
+           (!OllamaBridge::IsOpenPlace(request.bridgeGuard.source) || !input.routeReason.empty() ||
+            OllamaRouter::NameAt(input.text, request.botName) != std::string_view::npos);
 }
 
 bool PrepareBridge(Completion& c)
@@ -220,15 +280,12 @@ bool PrepareBridge(Completion& c)
         c.bridgeOutcome = WorldOutcome::Empty;
     if (c.bridgeOutcome == WorldOutcome::Success)
     {
-        // The text step stays on the world thread, after fresh authority/perception checks. LC10: no clamp; a bridge
-        // reply is never cut (LC.11), only split below.
+        // LC10: no clamp; a bridge reply is never cut (LC.11), only split below.
         c.text = ClientText(c.text);
         if (c.text.empty())
             c.bridgeOutcome = WorldOutcome::Empty;
         else
         {
-            if (!BridgeCurrent(c))
-                return false;
             // Bot speech is never a playerbots command line, whoever hears it ("# Plan" -> "Plan").
             PlayerbotBridge::NeutralizeCommandIndicator(c.text);
             // LC10: over one chat line, two messages split at a sentence end; a reply that needs three, or has no
@@ -247,9 +304,9 @@ bool PrepareBridge(Completion& c)
             }
         }
     }
-    auto const action = DispatchTerminal(c.bridgeOutcome, c.request.directAddress);
+    auto const action = DispatchTerminal(c.bridgeOutcome, OwesOutage(c.request));
     bool const silent = c.bridgeOutcome == WorldOutcome::Silent;  // No line, yet completed and delivered.
-    if ((action == TerminalAction::Silence && !silent) || !BridgeCurrent(c) ||
+    if ((action == TerminalAction::Silence && !silent) ||
         !g_bridgeWorld.Complete(c.request.bridgeTicket, c.bridgeOutcome, Now()))
         return false;
     if (action == TerminalAction::Outage)
@@ -268,18 +325,6 @@ bool PrepareBridge(Completion& c)
     c.bridgePrepared = true;
     return true;
 }
-
-    Channel* ResolveChannel(Player* bot, std::string const& channelName)
-    {
-        if (!bot || channelName.empty())
-            return nullptr;
-
-        ChannelMgr* mgr = ChannelMgr::forTeam(bot->GetTeamId());
-        if (!mgr)
-            return nullptr;
-
-        return mgr->GetChannel(channelName, bot);
-    }
 
     bool AnyoneInRange(Player* bot, float distance)
     {
@@ -311,7 +356,7 @@ bool PrepareBridge(Completion& c)
         {
             case SRC_GENERAL_LOCAL:
             {
-                Channel* channel = ResolveChannel(bot, c.request.channelName);
+                Channel* channel = OllamaResolveChannel(bot, c.request.channelName);
                 if (!channel || !OllamaIsOnChannel(channel, bot->GetGUID()))
                     return false;
 
@@ -374,59 +419,72 @@ bool PrepareBridge(Completion& c)
     }
 
     // The chat line of a consumed bridge generation. Every exit returns to DeliverBridge, which holds the claim.
-    void DeliverBridgeLine(Completion const& c, OllamaWorldSnapshot const& world)
+    // Returns the generated text that went out; empty for none and for the outage line.
+    std::string DeliverBridgeLine(Completion const& c, OllamaWorldSnapshot const& world)
     {
         if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Silent)
         {
             // DS.14: the act was the answer: no line; counted and remembered as wordless.
             ++g_bridgeSilent;
             OllamaChat_BridgeRemember(c.request.bridgeTicket, {});
-            return;
+            return {};
         }
         // Fail closed for every text source (PrepareBridge strips generated text): a line that playerbots would parse
         // as a command is never sent, so no bot commands another bot or itself.
         std::string commandLine;
         if (PlayerbotBridge::ExtractChatCommand(c.text, commandLine) ||
             PlayerbotBridge::ExtractChatCommand(c.secondText, commandLine))
-            return;
+            return {};
         Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(c.request.botGuid));
         if (!bot || !bot->IsInWorld())
-            return;
+            return {};
         PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
-        if (!botAI || !BridgeCurrent(c))
-            return;
+        if (!botAI || !OllamaChat_BridgeMaySay(c.request))
+            return {};
         // LC10: a reply in two messages is still one reply: the one-exchange memory sees what the bot said, both parts
         // joined by a space.
         std::string said = c.secondText.empty() ? c.text : c.text + ' ' + c.secondText;
         Channel* channel = nullptr;
-        if (!BridgeCurrent(c) || !RouteMessage(bot, botAI, c, c.text, world, channel))
-            return;
-        if (!BridgeCurrent(c))
-            return;
+        if (!RouteMessage(bot, botAI, c, c.text, world, channel))
+            return {};
+        bool const generated = c.bridgeOutcome == OllamaBridge::WorldOutcome::Success;
         if (!c.secondText.empty())
         {
-            // Only after the first message went out on a route that is still current; once (DeliverBridge's claim).
+            // Only after the first message went out; once (DeliverBridge's claim).
             if (RouteMessage(bot, botAI, c, c.secondText, world, channel))
                 ++g_bridgeSplit;
             else
                 said = c.text;
         }
         ++g_totalDelivered;
-        if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Success && BridgeCurrent(c))
+        if (generated)
             OllamaChat_BridgeRemember(c.request.bridgeTicket, said);
+        return generated ? said : std::string();
     }
 
     void DeliverBridge(Completion const& c, OllamaWorldSnapshot const& world)
     {
-        if (!BridgeCurrent(c) || !g_bridgeWorld.Consume(c.request.bridgeTicket, OllamaBridge::Now()))
-            return;
-        // Keep policy authorization live through every effect, then dispose the one-shot claim on every exit.
-        struct TerminalRelease
+        // The due capture: a conversation that changed since the reply was prepared ends the request without a line.
+        if (!BridgeCurrent(c))
         {
-            OllamaBridge::WorldTicket const& ticket;
-            ~TerminalRelease() { g_bridgeWorld.Cancel(ticket); }
-        } release{c.request.bridgeTicket};
-        DeliverBridgeLine(c, world);
+            g_bridgeWorld.Cancel(c.request.bridgeTicket);
+            return;
+        }
+        if (!g_bridgeWorld.Consume(c.request.bridgeTicket, OllamaBridge::Now()))
+            return;
+        std::string said;
+        {
+            // Keep policy authorization live through every effect, then dispose the one-shot claim on every exit.
+            struct TerminalRelease
+            {
+                OllamaBridge::WorldTicket const& ticket;
+                ~TerminalRelease() { g_bridgeWorld.Cancel(ticket); }
+            } release{c.request.bridgeTicket};
+            said = DeliverBridgeLine(c, world);
+        }
+        // After the release: until then the person's line it answers still waits.
+        if (!said.empty())
+            OllamaChat_BridgeWentOut(c.request, said);
     }
 }
 
@@ -601,11 +659,18 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
         case SRC_PARTY_LOCAL:
             source = DispatchSource::Party;
             break;
+        case SRC_GUILD_LOCAL:
+            source = DispatchSource::Guild;
+            break;
+        case SRC_GENERAL_LOCAL:
+            source = DispatchSource::Channel;
+            break;
         default:
             return false;
     }
-    if (guard.source != source || ((source == DispatchSource::Say || source == DispatchSource::Yell) &&
-                                   !input.directAddress && input.wakeCondition.empty() && input.cause.empty()))
+    // An open line that is not addressed needs a reason to be answered: the router's, a wake, a cause, a bot's line
+    if (guard.source != source || (IsOpenPlace(source) && !input.directAddress && input.routeReason.empty() &&
+                                   input.wakeCondition.empty() && input.cause.empty() && input.speakerBot.empty()))
         return false;
     auto settings = OllamaConfig_Snapshot();
     Identity const identity{settings.bridge.instance, settings.bridge.provider, settings.bridge.endpoint, scope.epoch};
@@ -618,18 +683,15 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
     request.bridgeGeneration = ticket.generation;
     request.bridgeSettings = std::move(settings);
     request.bridgeTicket = ticket;
+    request.channelName = guard.place.name;
+    request.channelId = guard.place.id;
     request.bridgeGuard = std::move(guard);
-    request.channelName.clear();
-    request.channelId = 0;
     Completion pending;
     pending.request = std::move(request);
     pending.bridgeSlot = std::move(slot);
-    if (!BridgeCurrent(pending))
-    {
-        g_bridgeWorld.Cancel(ticket);
-        return false;
-    }
-    if (!g_bridgeChannel.Register(ticket, pending.request.bridgeGuard))
+    // Register captures the conversation afresh and refuses one that differs from the guard.
+    if (ticket.generation != g_bridgeGeneration.load() ||
+        !g_bridgeChannel.Register(ticket, pending.request.bridgeGuard))
     {
         g_bridgeWorld.Cancel(ticket);
         return false;
@@ -665,6 +727,79 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
     ++g_totalSubmitted;
     g_queueCv.notify_one();
     return true;
+}
+
+bool OllamaDispatch_Route(OllamaRouter::Ask ask, OllamaRouteDone done)
+{
+    using namespace OllamaBridge;
+    static uint64_t sequence = 0;  // World thread.
+    uint64_t const generation = g_bridgeGeneration.load();
+    std::string const epoch = g_bridgeWorld.Selected().epoch;
+    if (!generation || epoch.empty())
+        return false;
+    OllamaRouter::Bound(ask.listeners);
+    Task task;
+    task.bridgeSlot = DispatchSlot::Acquire();
+    task.request.bridgeGeneration = generation;
+    task.request.bridgeSettings = OllamaConfig_Snapshot();
+    task.route = RouteWork{{epoch, epoch + "-r" + std::to_string(++sequence),
+                            CaptureDeadline(Now(), OllamaRouter::BudgetMs), std::move(ask)},
+                           std::move(done),
+                           {}};
+    {
+        std::lock_guard<std::mutex> lock(g_queueMutex);
+        if (!g_running)
+            return false;
+        if (g_MaxQueueDepth > 0 && g_queue.size() >= g_MaxQueueDepth)
+        {
+            ++g_droppedQueueFull;
+            PublishRoute(task, {false, {}, "queue_full"});
+            return true;
+        }
+        g_queue.push_back(std::move(task));
+    }
+    g_queueCv.notify_one();
+    return true;
+}
+
+// A route still queued behind other work when its budget ends is answered by the name check now.
+static void ExpireQueuedRoutes()
+{
+    auto const now = OllamaBridge::Now();
+    std::lock_guard<std::mutex> lock(g_queueMutex);
+    for (auto it = g_queue.begin(); it != g_queue.end();)
+        if (it->route && OllamaBridge::Expired(it->route->request.deadline, now))
+        {
+            PublishRoute(*it, {false, {}, "queue_timeout"});
+            it = g_queue.erase(it);
+        }
+        else
+            ++it;
+}
+
+// World thread: the router's names, or the name check's when it failed.
+static void AnswerRoute(Completion& c)
+{
+    RouteWork& route = *c.route;
+    if (c.request.bridgeGeneration != g_bridgeGeneration.load())
+        return;
+    if (!route.result.ok)
+    {
+        RecordError("route: " + route.result.error);
+        LOG_DEBUG("module.ollamachat", "[Ollama Chat] Route {} failed ({}): the name check decides",
+                  route.request.requestId, route.result.error);
+        route.result.picks.clear();
+        if (uint64_t const named = OllamaRouter::NameCheck(route.request.ask.text, route.request.ask.listeners))
+            route.result.picks.push_back({named, std::string(OllamaRouter::Addressed)});
+    }
+    try
+    {
+        route.done(route.result.picks);
+    }
+    catch (std::exception const& e)
+    {
+        LOG_ERROR("module.ollamachat", "[Ollama Chat] Route answer exception: {}", e.what());
+    }
 }
 
 static void ActivateBridge()
@@ -752,6 +887,7 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
     // DS.14 (c), J6e-c: watches, post-map-join, at most every 500 ms and nothing at all while none exists.
     if (g_bridgeChannel.Watches().Due(OllamaBridge::Now()))
         ScanBridgeWatches();
+    ExpireQueuedRoutes();
     const auto now = Clock::now();
     LogBridgeCommands(now);
 
@@ -776,6 +912,10 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
         }
     }
 
+    for (Completion& c : due)
+        if (c.route)
+            AnswerRoute(c);
+    std::erase_if(due, [](Completion const& c) { return c.route.has_value(); });
     if (due.empty())
         return;
 
@@ -791,11 +931,6 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
         try
         {
             if (!c.bridgePrepared && !PrepareBridge(c))
-            {
-                g_bridgeWorld.Cancel(c.request.bridgeTicket);
-                continue;
-            }
-            if (!BridgeCurrent(c))
             {
                 g_bridgeWorld.Cancel(c.request.bridgeTicket);
                 continue;
@@ -837,10 +972,15 @@ OllamaDispatchStats OllamaDispatch_GetStats()
     stats.totalSubmitted        = g_totalSubmitted.load();
     stats.totalDelivered        = g_totalDelivered.load();
     stats.totalDroppedQueueFull = g_droppedQueueFull.load();
-    stats.totalDroppedEmpty     = g_droppedEmpty.load();
     stats.totalFailed           = g_totalFailed.load();
 
     return stats;
+}
+
+Channel* OllamaResolveChannel(Player* player, std::string const& name)
+{
+    ChannelMgr* mgr = player && !name.empty() ? ChannelMgr::forTeam(player->GetTeamId()) : nullptr;
+    return mgr ? mgr->GetChannel(name, player, false) : nullptr;
 }
 
 bool OllamaIsOnChannel(Channel const* channel, ObjectGuid guid)

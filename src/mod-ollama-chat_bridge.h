@@ -12,6 +12,7 @@
 #include "BridgeBotFacts.h"
 #include "BridgeBotState.h"
 #include "mod-ollama-chat_httpclient.h"
+#include "mod-ollama-chat_router.h"
 
 // Plain owned values only. The world owner supplies identity, permitted observations,
 // replay reservations and authority; this helper never obtains them from game objects.
@@ -107,7 +108,13 @@ struct Context
     // in place of text (exactly one of the two), sent with speechOnly and without speakerGuid; the speaker stays the
     // listener here, as the binding's partner.
     std::string cause;
+    // LC29c: the name of the bot whose line `text` is; the speaker is that bot. Sent as speakerBot {guid, name} in
+    // place of speakerGuid, always with speechOnly, never on a wake. Empty: a person's line or a cause turn.
+    std::string speakerBot;
     bool speechOnly = false;
+    // LC25b: why the router picked the bot (OllamaRouter::Reasons), sent as `input.routeReason`; never on a wake.
+    // Empty: the line went to the bot without asking the router.
+    std::string routeReason;
     std::string memory;
     std::string groupScope;
     bool directAddress = false;
@@ -126,6 +133,15 @@ struct Context
     std::string wakeWatchId;
     uint8_t wakeDepth = 0;
     int64_t originUnixMs = 0;  // The player's line that started this conversation's chain.
+};
+
+// LC27: the built-in channel a channel line was said in and its answer goes to; no name for every other line.
+struct ChannelPlace
+{
+    uint32_t id = 0;
+    std::string name;  // With its zone ("General - Westfall"): another zone's is another channel of the same id.
+
+    bool operator==(ChannelPlace const& other) const = default;
 };
 
 // Exact captured game binding; owned values only, never a grant supplied by the model.
@@ -199,6 +215,27 @@ using ReadClock = std::function<Clock()>;
 using Transport = std::function<OllamaHttpResult(Settings const&, std::string const&, int64_t)>;
 Result Generate(Settings const& settings, Request const& request, ReadClock const& readClock,
                 Transport const& transport);
+
+// LC25b: the `route` request (bridge/game/README.md, "Route").
+struct RouteRequest
+{
+    std::string epoch;
+    std::string requestId;
+    Deadline deadline;
+    OllamaRouter::Ask ask;
+};
+
+struct RouteResult
+{
+    bool ok = false;  // False: the name check decides.
+    std::vector<OllamaRouter::Pick> picks;
+    std::string error;  // Fixed reason only, as Result's.
+};
+
+bool BuildRoute(Settings const& settings, RouteRequest const& request, Clock now, std::string& body);
+RouteResult ParseRoute(Settings const& settings, RouteRequest const& request, std::string const& body, Clock now);
+RouteResult Route(Settings const& settings, RouteRequest const& request, ReadClock const& readClock,
+                  Transport const& transport);
 }  // namespace OllamaBridge
 
 #endif
