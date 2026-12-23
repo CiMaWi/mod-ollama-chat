@@ -77,8 +77,18 @@ struct ObjectGuid
 };
 struct Group;
 struct Player;
+enum GuildRankRights : uint32_t
+{
+    GR_RIGHT_GCHATLISTEN = 1,
+    GR_RIGHT_GCHATSPEAK = 2
+};
 struct Guild
 {
+    template <class Member>
+    bool HasRankRight(Member* member, uint32_t right) const
+    {
+        return (member->guildRights & right) != 0;
+    }
 };
 struct Unit
 {
@@ -130,6 +140,7 @@ struct Player : Unit
     uint32_t tongue = 0;  // The one racial language skill it has.
     bool HasSkill(uint32_t skill) const { return skill == tongue; }
     uint32_t guild = 0;
+    uint32_t guildRights = 3;  // GuildRankRights of its rank.
     Guild* GetGuild() const
     {
         static Guild any;
@@ -2381,6 +2392,7 @@ void PlaceLineTests()
         for (Player& player : players)
         {
             player.guild = 5;
+            player.guildRights = GR_RIGHT_GCHATLISTEN | GR_RIGHT_GCHATSPEAK;
             channels[0].members.push_back(player.guid);
         }
         guildCalls = 0;
@@ -2542,6 +2554,49 @@ void PlaceLineTests()
                   g_queue.back().request.channelName == at.place.name && g_queue.back().request.scopeKey == key &&
                   !std::ranges::count(g_queue.back().request.bridgeTicket.request.input.observations, at.line),
               "place: a wake speaks where the talk was, and nobody spoke");
+    }
+
+    // Guild chat reaches whom the guild's ranks let listen, from whom they let speak
+    fixture();
+    players[3].guildRights = GR_RIGHT_GCHATSPEAK;
+    players[4].guildRights = GR_RIGHT_GCHATLISTEN;
+    BridgeHeard(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
+    Check(asked() == Guids{11, 55}, "place: a bot whose rank may not listen to guild chat is no listener");
+    fixture();
+    players[2].guildRights = GR_RIGHT_GCHATLISTEN;
+    BridgeHeard(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
+    Check(g_queue.empty(), "place: a speaker whose rank may not speak there reaches nobody");
+
+    // A failed answer: the outage line is for whoever the line names, by itself or by the router, never for an only
+    // listener's sake
+    auto const failed = [&](ChatChannelSourceLocal source, ChannelPlace const& place)
+    {
+        apiResult = {};
+        run();
+        OllamaBotRandomChatter::Tick();
+        Check(g_queue.empty() && g_done.empty(), "outage: the turn is over");
+        return routeCalls == 1 && routedText == OllamaBridge::DispatchOutageText() &&
+               (source != SRC_GUILD_LOCAL || guildCalls == 1) && (!place.id || channels[0].said.size() == 1);
+    };
+    for (auto const& [source, place] : {std::pair<ChatChannelSourceLocal, ChannelPlace>{SRC_SAY_LOCAL, {}},
+                                        {SRC_YELL_LOCAL, {}},
+                                        {SRC_GUILD_LOCAL, {}},
+                                        {SRC_GENERAL_LOCAL, westfall}})
+    {
+        fixture();
+        BridgeHeard(&players[2], source, LANG_COMMON, text, {&players[3]}, place);
+        Check(g_queue.size() == 1 && g_queue[0].request.directAddress && !failed(source, place) && !routeCalls,
+              "outage: the only listener of an open line stays silent");
+        fixture();
+        std::string const named = "Well, " + players[3].GetName() + "?";
+        BridgeHeard(&players[2], source, LANG_COMMON, named, {&players[3]}, place);
+        Check(g_queue.size() == 1 && failed(source, place), "outage: a named bot says it");
+        fixture();
+        routerResult.picks = {{44, "addressed"}};
+        BridgeHeard(&players[2], source, LANG_COMMON, text, three, place);
+        run();
+        OllamaBotRandomChatter::Tick();
+        Check(g_queue.size() == 1 && failed(source, place), "outage: a bot the router found addressed says it");
     }
 
     // Languages: a channel line has one, guild chat none

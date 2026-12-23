@@ -259,6 +259,16 @@ bool BridgeCurrent(Completion const& c)
            OllamaBridge::DispatchGuardCurrent(c.request.bridgeTicket, c.request.bridgeGuard, current, now);
 }
 
+// Whether a failed answer is owed the outage line: to whoever was spoken to. A bot that has an open line only because
+// nobody else heard it stays silent, as when the router fails (LC.1); there only the line's name or the router tells.
+bool OwesOutage(OllamaChatRequest const& request)
+{
+    auto const& input = request.bridgeTicket.request.input;
+    return request.directAddress &&
+           (!OllamaBridge::IsOpenPlace(request.bridgeGuard.source) || !input.routeReason.empty() ||
+            OllamaRouter::NameAt(input.text, request.botName) != std::string_view::npos);
+}
+
 bool PrepareBridge(Completion& c)
 {
     using namespace OllamaBridge;
@@ -298,7 +308,7 @@ bool PrepareBridge(Completion& c)
             }
         }
     }
-    auto const action = DispatchTerminal(c.bridgeOutcome, c.request.directAddress);
+    auto const action = DispatchTerminal(c.bridgeOutcome, OwesOutage(c.request));
     bool const silent = c.bridgeOutcome == WorldOutcome::Silent;  // No line, yet completed and delivered.
     if ((action == TerminalAction::Silence && !silent) || !BridgeCurrent(c) ||
         !g_bridgeWorld.Complete(c.request.bridgeTicket, c.bridgeOutcome, Now()))

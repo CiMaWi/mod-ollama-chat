@@ -43,8 +43,14 @@ struct ObjectGuid
 };
 struct Group;
 struct Player;
+enum GuildRankRights : uint32_t
+{
+    GR_RIGHT_GCHATLISTEN = 1,
+    GR_RIGHT_GCHATSPEAK = 2
+};
 struct Guild
 {
+    bool HasRankRight(void const*, uint32_t) const { return true; }
 };
 struct Unit
 {

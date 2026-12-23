@@ -25,7 +25,8 @@ reference only.
   LocalDefense channel, a bot answers that the line is meant for: a whisper's receiver, the bot it names, the only bot
   that hears it. For any other line the bridge's router names who of those who hear and understand it answers, if
   anybody; without its answer nobody does. Of a guild or channel the bots near the player and those the player talked
-  with in the last minutes count as hearing it. The answer goes where the line was said.
+  with in the last minutes count as hearing it. The answer goes where the line was said. When the bridge fails, whoever
+  was spoken to says a fixed line; a bot that got an open line only because no other heard it says nothing.
 - **Embodiment.** Bots face whoever they answer, and mirror or counter emotes aimed at them (no bridge call).
 - **Roleplay voice.** Race and class voices and faction attitude shape the bridge's voice instruction.
 

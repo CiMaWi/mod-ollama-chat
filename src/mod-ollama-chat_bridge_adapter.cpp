@@ -15,9 +15,11 @@
 #include "BridgeBotFacts.h"
 #include "BridgeBotState.h"
 #include "BridgeBotTraits.h"
+#include "BridgeTexts.h"
 #include "CompanyWishes.h"
 #include "EventLog.h"
 #include "Group.h"
+#include "Guild.h"
 #include "Log.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
@@ -312,12 +314,17 @@ bool BridgeVisibleUnit(Player* bot, Unit* unit, float distance)
            bot->InSamePhase(unit) && bot->IsWithinDistInMap(unit, distance) && bot->CanSeeOrDetect(unit, false, true);
 }
 
-// LC27: both in the same guild, both on the channel; true for a line that is said in neither.
+// LC27: both in the same guild, where the speaker may speak and the bot listen (as Guild::BroadcastToGuild asks), or
+// both on the channel; true for a line that is said in neither.
 bool SharesPlace(Player* bot, Player* speaker, OllamaBridge::DispatchSource source,
                  OllamaBridge::ChannelPlace const& place)
 {
     if (source == OllamaBridge::DispatchSource::Guild)
-        return bot->GetGuildId() && bot->GetGuildId() == speaker->GetGuildId();
+    {
+        Guild* guild = bot->GetGuild();
+        return guild && bot->GetGuildId() == speaker->GetGuildId() &&
+               guild->HasRankRight(speaker, GR_RIGHT_GCHATSPEAK) && guild->HasRankRight(bot, GR_RIGHT_GCHATLISTEN);
+    }
 
     if (source != OllamaBridge::DispatchSource::Channel)
         return true;
@@ -624,21 +631,20 @@ bool Hears(Player* bot, Player* speaker, OllamaBridge::DispatchSource source, ui
     return SharesPlace(bot, speaker, source, place) && (!spoken || Understands(bot, language));
 }
 
-// LC.41, model-read: where a guild or channel line was said; the bridge words every line but a party's as said to the
-// bot.
+// Where a guild or channel line was said (BridgeTexts::Places); empty for every other line.
 std::string PlaceLine(OllamaBridge::DispatchSource source, OllamaBridge::ChannelPlace const& place)
 {
     if (source == OllamaBridge::DispatchSource::Guild)
-        return "It was said in guild chat.";
+        return BridgeTexts::Places::GUILD;
 
     switch (place.id)
     {
         case GENERAL_CHANNEL:
-            return "It was said in the General channel.";
+            return BridgeTexts::Places::GENERAL;
         case TRADE_CHANNEL:
-            return "It was said in the Trade channel.";
+            return BridgeTexts::Places::TRADE;
         case LOCAL_DEFENSE_CHANNEL:
-            return "It was said in the LocalDefense channel.";
+            return BridgeTexts::Places::LOCAL_DEFENSE;
         default:
             return {};
     }
