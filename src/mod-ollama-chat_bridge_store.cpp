@@ -42,6 +42,25 @@ public:
         return false;
     }
 
+    // The same edit on a copy of what the bot holds.
+    PastRules::Refusal Check(OllamaBridge::StoreOp op, uint32_t eventId, OllamaBridge::StoreRow const& row) override
+    {
+        uint32 const counter = ObjectGuid(row.botGuid).GetCounter();
+        if (op == OllamaBridge::StoreOp::ColourSet)
+        {
+            std::optional<uint8_t> score;
+            for (RecordRules::Row const& held : BotRecordMgr::Instance().Rows(counter))
+                if (held.EventId == eventId)
+                    score = held.Score;
+            std::vector<PastRules::Colour> colours = BotPastMgr::Instance().Colours(counter);
+            return PastRules::SetColour(colours, {eventId, row.text, row.version}, score);
+        }
+        std::vector<PastRules::Statement> statements = BotPastMgr::Instance().Statements(counter);
+        return op == OllamaBridge::StoreOp::BackgroundRevise
+                   ? PastRules::Revise(statements, row.ordinal, row.version, row.text)
+                   : PastRules::Set(statements, {row.ordinal, row.text, row.version, row.sharedId, row.source});
+    }
+
     PastRules::Refusal Apply(OllamaBridge::StoreOp op, uint32_t eventId, OllamaBridge::StoreRow const& row) override
     {
         uint32 const counter = ObjectGuid(row.botGuid).GetCounter();

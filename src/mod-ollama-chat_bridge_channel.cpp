@@ -1180,6 +1180,24 @@ ChannelError ChannelPolicy::FinishWatch(ChannelEnvelope const& envelope, std::st
     return ChannelError::None;
 }
 
+namespace
+{
+char const* StoreWord(PastRules::Refusal refusal)
+{
+    switch (refusal)
+    {
+        case PastRules::Refusal::None:
+            return "";
+        case PastRules::Refusal::Missing:
+            return "missing";
+        case PastRules::Refusal::Minor:
+            return "minor";
+        default:
+            return "bound";
+    }
+}
+}  // namespace
+
 std::vector<std::string> ApplyStore(ChannelStore const& store, StoreWorld& world)
 {
     bool const colour = store.op == StoreOp::ColourSet;
@@ -1207,7 +1225,7 @@ std::vector<std::string> ApplyStore(ChannelStore const& store, StoreWorld& world
         reasons.emplace_back(!world.Known(row.botGuid) ? "unknown_bot"
                              : !bounded                ? "bound"
                              : !allowed                ? "not_participant"
-                                                       : "");
+                                                       : StoreWord(world.Check(store.op, store.eventId, row)));
         admitted = admitted && reasons.back().empty();
     }
     // One write: a refused row stores none of it.
@@ -1219,20 +1237,7 @@ std::vector<std::string> ApplyStore(ChannelStore const& store, StoreWorld& world
                 reasons[i] = "skipped";
             continue;
         }
-        switch (world.Apply(store.op, store.eventId, store.rows[i]))
-        {
-            case PastRules::Refusal::None:
-                break;
-            case PastRules::Refusal::Missing:
-                reasons[i] = "missing";
-                break;
-            case PastRules::Refusal::Minor:
-                reasons[i] = "minor";
-                break;
-            default:
-                reasons[i] = "bound";
-                break;
-        }
+        reasons[i] = StoreWord(world.Apply(store.op, store.eventId, store.rows[i]));
     }
     return reasons;
 }

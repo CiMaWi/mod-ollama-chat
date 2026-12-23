@@ -227,12 +227,13 @@ public:
     virtual bool Known(uint64_t botGuid) = 0;                          // A bot of this realm, never a real player.
     virtual uint32_t SharedId(uint64_t botGuid, uint8_t ordinal) = 0;  // Its statement's shared id; 0: none or own.
     virtual bool InEvent(uint64_t botGuid, uint32_t eventId) = 0;      // It has a record row of that event id.
+    virtual PastRules::Refusal Check(StoreOp op, uint32_t eventId, StoreRow const& row) = 0;  // Apply's, unwritten.
     virtual PastRules::Refusal Apply(StoreOp op, uint32_t eventId, StoreRow const& row) = 0;
 };
 
-// Checks every row (known bot, PastRules' bounds, authority), then, only when every row passes, writes each through
-// world.Apply. One reason per row in order: empty when applied, skipped when another row refused the write, else
-// unknown_bot, bound, not_participant, missing or minor.
+// Checks every row (known bot, PastRules' bounds, authority, the store's own refusals), then, only when every row
+// passes, writes each through world.Apply. One reason per row in order: empty when applied, skipped when another row
+// refused the write, else unknown_bot, bound, not_participant, missing or minor.
 std::vector<std::string> ApplyStore(ChannelStore const& store, StoreWorld& world);
 
 // LCB6a: the channel's only inbound types; a generation's reply returns in its HTTP response. LC20b: store.
