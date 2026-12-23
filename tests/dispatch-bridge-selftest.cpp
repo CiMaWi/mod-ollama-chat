@@ -358,10 +358,19 @@ unsigned stateFactsCalls = 0;
 // of every request.
 unsigned factsCalls = 0;
 unsigned factsTick = 0;
+// Groups-3 GC4: the bot is a random bot (no master), and who asked it to follow (0: nobody).
+bool randomBot = false;
+uint64_t askedToFollow = 0;
 }  // namespace
 
 namespace PlayerbotBridge
 {
+uint64_t FollowedBy(Player* bot)
+{
+    Group const* group = bot->GetGroup();
+    return CompanyRules::Followed(randomBot ? CompanyRules::Who::RandomBot : CompanyRules::Who::AccountBot,
+                                  gameAI.master ? gameAI.master->guid : 0, group ? group->leader : 0, askedToFollow);
+}
 bool ReadBotState(ObjectGuid const&, ObjectGuid const&, BotStateFacts& facts)
 {
     ++stateFactsCalls;
@@ -825,6 +834,8 @@ void AdapterFixture()
     }
     gameAI = {};
     gameAI.master = &players[1];
+    randomBot = false;
+    askedToFollow = 0;
     g_Enable = g_EnableWhisperReplies = true;
     g_DisableForParty = g_DisableForSayYell = false;
     g_SayDistance = 25.0f;
@@ -1167,6 +1178,16 @@ void AdapterTests()
     party.leader = 33;
     Check(AdapterSubmit() && g_queue.front().request.bridgeTicket.request.input.speakerControlsBot,
           "DS.14: the leader of a masterless bot controls it");
+    for (bool const asked : {false, true})
+    {
+        AdapterFixture();
+        gameAI.master = nullptr;
+        party.leader = 33;
+        randomBot = true;
+        askedToFollow = asked ? 33 : 0;
+        Check(AdapterSubmit() && g_queue.front().request.bridgeTicket.request.input.speakerControlsBot == asked,
+              "GC4: a random bot follows the leader of its company only once it was asked to");
+    }
     AdapterFixture();
     gameAI.master = &players[3];
     players[3].human = false;
