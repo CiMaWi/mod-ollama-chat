@@ -114,23 +114,26 @@ namespace
         {
             size_t seqLen = 1;
             uint32_t cp = DecodeUtf8(text, i, seqLen);
+            // The width of a space is nothing the client draws
+            if ((cp >= 0x2000 && cp <= 0x200A) || cp == 0x3000)
+                cp = 0x00A0;
 
             // Fold smart punctuation the model likes to emit down to ASCII.
             switch (cp)
             {
-                case 0x2018: case 0x2019: case 0x201B:
+                case 0x2018: case 0x2019: case 0x201A: case 0x201B:
                     out.push_back('\'');
                     continue;
-                case 0x201C: case 0x201D: case 0x201F:
+                case 0x201C: case 0x201D: case 0x201E: case 0x201F:
                     out.push_back('"');
                     continue;
-                case 0x2013: case 0x2014: case 0x2212:
+                case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2015: case 0x2212:
                     out.push_back('-');
                     continue;
                 case 0x2026:
                     out.append("...");
                     continue;
-                case 0x00A0: case 0x2007: case 0x202F:
+                case 0x00A0: case 0x202F:
                     out.push_back(' ');
                     continue;
                 default:
