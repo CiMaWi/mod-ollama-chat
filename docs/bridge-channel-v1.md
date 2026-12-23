@@ -84,6 +84,9 @@ A `past_event` query (LC20c) names one such event by its `eventId` (1..429496729
 text (at most 200 bytes), daysAgo and participants: the asking bot first, then the other bots that took part, each with
 guid, name, traits (`[]` without any) and `colour` when it has a line. At most 64, and those that no longer fit
 the 32768-byte response are dropped from the end. The bot has no permanent row of that id: `unavailable`.
+A generation's `input.facts.circle` (LC20f) is `{id, kind, shared, members}`: whom the bot knew before it set out;
+`members` are the others, each `{guid, name, race, class, gender}` with a decimal-string guid (`[]`: they are gone). No
+key for a bot without a circle. It replaces `facts.relatives`. Bounds: bridge/game/README.md *Facts and traits*.
 Retirement selects no new epoch until the old work has drained.
 
 LC3: the acts and the topic words are playerbots' (its catalogue rows and `TopicRows`).

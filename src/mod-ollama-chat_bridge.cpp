@@ -171,7 +171,7 @@ constexpr std::size_t MaxFactMakes = 8;
 constexpr std::size_t MaxFactMakeItems = 4;
 constexpr std::size_t MaxFactServants = 8;
 constexpr std::size_t MaxFactStanding = 6;
-constexpr std::size_t MaxFactRelatives = 8;
+constexpr std::size_t MaxFactCircleOthers = 2;
 constexpr std::size_t MaxFactVisits = 24;
 
 // LC18e `facts.visits`: where the bot has been, newest first: {name, kind, land, ago}; an entry missing its name or
@@ -221,6 +221,37 @@ void PutMakesList(nlohmann::json& json, std::vector<PlayerbotBridge::BotMake> co
         json["makes"] = std::move(list);
 }
 
+// LC20f `facts.circle` (the bridge's contract, LC21b): {id, kind, shared, members}. A member without all its texts is
+// left out; the circle stays, its members possibly empty.
+void PutCircle(nlohmann::json& json, std::optional<PlayerbotBridge::BotCircle> const& circle)
+{
+    if (!circle || !circle->id)
+        return;
+    auto kind = WireText(circle->kind, MaxFactWordBytes);
+    if (!kind)
+        return;
+    nlohmann::json members = nlohmann::json::array();
+    for (PlayerbotBridge::BotCircleMember const& member : circle->members)
+    {
+        if (members.size() == MaxFactCircleOthers)
+            break;
+        auto name = WireText(member.name, MaxFactBytes);
+        auto race = WireText(member.race, MaxFactBytes);
+        auto className = WireText(member.className, MaxFactBytes);
+        if (!member.guid || !name || !race || !className || (member.gender != "male" && member.gender != "female"))
+            continue;
+        members.push_back({{"guid", std::to_string(member.guid)},
+                           {"name", std::move(*name)},
+                           {"race", std::move(*race)},
+                           {"class", std::move(*className)},
+                           {"gender", member.gender}});
+    }
+    json["circle"] = {{"id", circle->id},
+                      {"kind", std::move(*kind)},
+                      {"shared", std::min<std::size_t>(circle->shared, PastRules::MAX_SHARED_TOLD)},
+                      {"members", std::move(members)}};
+}
+
 // LC10 `input.facts`: who the bot is (the fact rule), how it fights, its crafts, standing and kin. False when who
 // or the phrase does not survive the bounds; the module then leaves the whole object out.
 bool FactsJson(BotWho const& bot, PlayerbotBridge::BotFacts const& facts, nlohmann::json& json)
@@ -244,7 +275,7 @@ bool FactsJson(BotWho const& bot, PlayerbotBridge::BotFacts const& facts, nlohma
     PutTextList(json, "servants", facts.servants, MaxFactServants, MaxFactBytes);
     PutPairList(json, "standing", facts.standing, MaxFactStanding, "faction", "word");
     PutFact(json, "guild", facts.guild);
-    PutTextList(json, "relatives", facts.relatives, MaxFactRelatives, MaxFactBytes);
+    PutCircle(json, facts.circle);
     PutTextList(json, "before", facts.before, PastRules::MAX_STATEMENTS, PastRules::MAX_STATEMENT_BYTES);
     PutVisitList(json, facts.visits);
     return true;
