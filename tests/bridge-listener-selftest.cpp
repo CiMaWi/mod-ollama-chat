@@ -367,9 +367,9 @@ void PureRules()
               !ListenerPortValid(70000),
           "port range 1024-65535");
     Check(!ListenerTokenValid("") && !ListenerTokenValid(std::string(21, 'a')) &&
-              ListenerTokenValid(std::string(22, 'a')) && ListenerTokenValid(std::string(256, 'a')) &&
-              !ListenerTokenValid(std::string(257, 'a')),
-          "token length 22-256");
+              ListenerTokenValid(std::string(22, 'a')) && ListenerTokenValid(std::string(512, 'a')) &&
+              !ListenerTokenValid(std::string(513, 'a')),
+          "token length 22-512");
     Check(ListenerPeerAllowed("127.0.0.1") && !ListenerPeerAllowed("127.0.0.2") && !ListenerPeerAllowed("::1") &&
               !ListenerPeerAllowed("::ffff:127.0.0.1") && !ListenerPeerAllowed("192.168.1.5") &&
               !ListenerPeerAllowed("") && !ListenerPeerAllowed("127.0.0.10"),
@@ -379,8 +379,8 @@ void PureRules()
          {std::string(), Token, "bearer " + Token, "Bearer  " + Token, "Bearer" + Token, "Basic " + Token,
           "Bearer " + Token + "x", "Bearer " + Token.substr(1), "Bearer " + Token2, std::string("Bearer ")})
         Check(!BearerMatches(header, Token), "miswritten, short, long or other bearer refused");
-    Check(!BearerMatches("Bearer ", "") && !BearerMatches("Bearer " + std::string(257, 'a'), std::string(257, 'a')),
-          "empty or over-256 token never authenticates");
+    Check(!BearerMatches("Bearer ", "") && !BearerMatches("Bearer " + std::string(513, 'a'), std::string(513, 'a')),
+          "empty or over-512 token never authenticates");
     Check(ListenerRouteValid("gen-1") && ListenerRouteValid("a.b:c_d-e") && ListenerRouteValid(std::string(128, 'r')),
           "identifier routes pass");
     for (std::string const& route : {std::string(), std::string("-a"), std::string("a/b"), std::string("a%2Fb"),

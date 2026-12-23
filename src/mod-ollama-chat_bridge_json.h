@@ -20,7 +20,7 @@
 namespace OllamaBridge
 {
 constexpr int MaxJsonDepth = 16;
-constexpr std::size_t MaxBearerBytes = 256;
+constexpr std::size_t MaxBearerBytes = 512;
 constexpr std::size_t MaxIdentifierBytes = 128;
 constexpr int64_t MaxSafeInteger = 9007199254740991LL;  // JavaScript's exact integer range.
 
