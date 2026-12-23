@@ -221,6 +221,10 @@ OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
         bool Known(uint64_t) override { return false; }
         uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
         bool InEvent(uint64_t, uint32_t) override { return false; }
+        PastRules::Refusal Check(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
+        {
+            return PastRules::Refusal::Missing;
+        }
         PastRules::Refusal Apply(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
         {
             return PastRules::Refusal::Missing;
