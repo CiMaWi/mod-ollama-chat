@@ -187,10 +187,11 @@ private:
             _turns.push_back({turn.where == StarterRules::Scope::Party ? 1 : 0, turn.bot, _nowMs, chatter, -1, {}});
             return OllamaStarters::Opening::Opened;
         };
-        bool const waits = Waits(scope);
         _reader.Take(
             1, entries, _nowMs, 0, 8, [](uint32_t) { return false; }, [](StarterRules::Entry const&) { return true; },
-            [scope](StarterRules::Scope) { return Key(scope); }, [waits](std::string const&) { return waits; }, open);
+            [scope](StarterRules::Scope) { return Key(scope); },
+            [this](std::string const& key) { return Waits(key == Key(1) ? 1 : 0); }, open,
+            [](uint64_t, std::vector<OllamaStarters::Turn>&) { return false; });
     }
 
     // The router answers any line it was ever sent, in any order, with any bot; an answered one may come again

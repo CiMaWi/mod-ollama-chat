@@ -32,6 +32,9 @@ A line in guild chat or in the General, Trade or LocalDefense channel (LC27) has
 whisper, a say and a yell have, with a context of its own per speaker and channel, and one more observation that says
 where it was said ("It was said in guild chat."). Its `route` has the scope `channel`.
 
+What several bots noticed at once and would say aloud (LC28b) is a `route` of the kind `starter` with the scope
+`nearby`: `text` is the cause, `controllerGuid`, `speakerGuid` and `speakerName` are the player who would hear it.
+
 | Type | Additional exact fields | Owner/direction |
 | --- | --- | --- |
 | query | controllerGuid, botGuid, query:"observable_group" or "catalogue", or query:"bot_state" with topic (route: and place) | Authenticated native to game |

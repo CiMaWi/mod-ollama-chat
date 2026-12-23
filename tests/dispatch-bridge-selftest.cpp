@@ -2047,6 +2047,148 @@ void RouteTests()
     AdapterFixture();
 }
 
+// LC28b: a cause several bots offer goes to the router as a starter; its pick speaks, and nobody else
+void StarterRouteTests()
+{
+    using StarterRules::Scope;
+    uint64_t seq = 5000;
+    auto const offer = [&seq](std::vector<uint32_t> const& bots, uint64_t age, Scope where = Scope::Say)
+    {
+        StarterMgr::Queue.clear();
+        for (uint32_t const bot : bots)
+        {
+            StarterRules::Entry entry;
+            entry.Seq = ++seq;
+            entry.Bot = bot;
+            entry.StarterKind = StarterRules::Kind::Kill;
+            entry.Where = where;
+            entry.AtMs = StarterNowMs() - age;
+            StarterMgr::Queue.push_back(entry);
+        }
+    };
+    auto const fixture = []
+    {
+        AdapterFixture();
+        OpenChannel();
+        g_starterReader = {};
+        g_causeTurns.clear();
+        g_personLines.clear();
+        secondBot = true;
+        players[3].human = players[4].human = false;
+        party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}, {ObjectGuid(44)}, {ObjectGuid(55)}};
+        routerAsked.clear();
+        throwRouter = false;
+        routerResult = {true, {{44, "open_invitation"}}, {}};
+        StarterMgr::Listening = {players[2].GetGUID()};
+    };
+    auto const routed = [] { return g_queue.size() == 1 && g_queue[0].route.has_value(); };
+    auto const answer = []
+    {
+        Task task = std::move(g_queue.front());
+        g_queue.pop_front();
+        std::thread([&task] { RunBridgeTask(task); }).join();
+        OllamaBotRandomChatter::Tick();
+    };
+    auto const speaks = [](uint64_t guid)
+    {
+        if (g_queue.size() != 1 || g_queue[0].route)
+            return false;
+        auto const& request = g_queue[0].request.bridgeTicket.request;
+        return request.botGuid == guid &&
+               request.input.cause == BridgeTexts::Starters::SENTENCES[static_cast<int>(StarterRules::Kind::Kill)] &&
+               request.input.speechOnly && !request.input.directAddress && request.input.routeReason.empty();
+    };
+    constexpr uint64_t DUE = OllamaStarters::GATHER_MS;
+
+    fixture();
+    offer({11, 44, 55}, DUE - 200);
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty(), "starter: a cause said aloud gathers");
+    std::this_thread::sleep_for(std::chrono::milliseconds(250));
+    OllamaChat_BridgeStarters();
+    Check(routed() && routerAsked.empty(), "starter: then one question, with no new entry");
+    {
+        OllamaRouter::Ask const& ask = g_queue[0].route->request.ask;
+        Check(ask.kind == OllamaRouter::EventKind::Starter && ask.where == OllamaRouter::Where::Nearby &&
+                  ask.controllerGuid == 33 && ask.speakerGuid == 33 && ask.speakerName == "Person2" &&
+                  ask.text == BridgeTexts::Starters::SENTENCES[static_cast<int>(StarterRules::Kind::Kill)] &&
+                  ask.listeners.size() == 3 && ask.listeners[0].people == "Human",
+              "starter: it holds the cause and the bots that noticed it");
+    }
+    answer();
+    Check(speaks(44) && g_causeTurns.size() == 1, "starter: the bot it names speaks");
+
+    for (bool const failed : {false, true})
+    {
+        fixture();
+        routerResult = {!failed, {}, failed ? "bridge_unavailable" : ""};
+        offer({11, 44}, DUE);
+        OllamaChat_BridgeStarters();
+        Check(routed(), "starter: two are asked about");
+        answer();
+        OllamaChat_BridgeStarters();
+        Check(g_queue.empty() && g_causeTurns.empty(), "starter: none and a failure are silence");
+    }
+
+    fixture();
+    players[4].team = 1;
+    offer({11, 44, 55}, DUE);
+    OllamaChat_BridgeStarters();
+    Check(routed() && g_queue[0].route->request.ask.listeners.size() == 2, "starter: only those who can speak");
+    fixture();
+    players[0].team = players[4].team = 1;
+    offer({11, 44, 55}, DUE);
+    OllamaChat_BridgeStarters();
+    Check(speaks(44), "starter: the only one who can speaks at once");
+    fixture();
+    offer({11, 44}, 0, Scope::Party);
+    OllamaChat_BridgeStarters();
+    Check(speaks(11), "starter: a party's cause is not routed");
+
+    fixture();
+    g_GlobalMessagesPerMinute = 1;
+    Check(g_lineCeiling.Take(OllamaBridge::Now().steadyMs, 1), "starter: the ceiling's last place");
+    rateBlockedCalls = 0;
+    offer({11, 44}, DUE);
+    OllamaChat_BridgeStarters();
+    Check(g_queue.empty() && rateBlockedCalls == 1, "starter: at the ceiling the router is not asked");
+
+    // What changed while the router thought
+    auto const meanwhile = [&](auto const& change, char const* what)
+    {
+        fixture();
+        offer({11, 44}, DUE);
+        OllamaChat_BridgeStarters();
+        Check(routed(), "starter: asked");
+        change();
+        answer();
+        Check(g_queue.empty() && g_causeTurns.empty(), what);
+    };
+    meanwhile([] { players[3].online = false; }, "starter: a named bot gone is silence");
+    meanwhile([] { players[2].online = false; }, "starter: nobody speaks to a listener who left");
+    meanwhile([] { g_routedLines.Add(BridgeWakeScopeKey(&players[2], SRC_SAY_LOCAL)); },
+              "starter: a person's line since then comes first");
+    meanwhile([] { g_starterReader.ForgetQuestions(); }, "starter: a forgotten question opens nothing");
+
+    fixture();
+    offer({11, 44}, DUE);
+    OllamaChat_BridgeStarters();
+    RetireBridgeWork();
+    AdapterFixture();
+    OpenChannel();
+    secondBot = true;
+    players[3].human = false;
+    party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}, {ObjectGuid(44)}};
+    offer({11, 44}, DUE);
+    OllamaChat_BridgeStarters();
+    Check(routed(), "starter: a reload lets its cause go");
+    StarterMgr::Listening.clear();
+    StarterMgr::Queue.clear();
+    g_starterReader = {};
+    g_routedLines.Clear();
+    AdapterFixture();
+}
+
 // LC25b: what a person's line does from the chat hook on. A line meant for one bot asks nobody; the party's other
 // lines ask the router once, and their scope waits until it answered.
 void HeardTests()
@@ -2669,6 +2811,7 @@ int main()
         BotLineTests();
         RouteTests();
         HeardTests();
+        StarterRouteTests();
         OpenLineTests();
         PlaceLineTests();
         g_queue.clear();

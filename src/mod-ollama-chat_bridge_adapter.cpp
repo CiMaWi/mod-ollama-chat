@@ -869,6 +869,112 @@ bool StarterStillTrue(StarterRules::Entry const& entry)
     return told && told->wish.state == CompanyRules::WishState::Said &&
            entry.Detail == CompanyRules::WishKindWord(told->wish.kind);
 }
+
+void ForgetAnsweredTurns()
+{
+    auto const now = OllamaBridge::Now();
+    std::erase_if(g_causeTurns, [now](OllamaBridge::WorldScope const& scope)
+                  { return !OllamaDispatch_BridgeWorld().PendingFor(scope, now); });
+    ForgetAnsweredLines(now);
+}
+
+// A player's raw guid is its counter (HighGuid::Player is 0), the starters' bot id
+bool CauseBusy(uint32_t bot)
+{
+    return std::any_of(g_causeTurns.begin(), g_causeTurns.end(),
+                       [bot](OllamaBridge::WorldScope const& scope) { return scope.botGuid == bot; });
+}
+
+// Whether a person's line in the scope waits for its answer, or for the router's
+bool PersonWaits(std::string const& key)
+{
+    return g_routedLines.Has(key) || std::any_of(g_personLines.begin(), g_personLines.end(),
+                                                 [&key](auto const& line) { return line.first == key; });
+}
+
+OllamaStarters::Opening OpenStarter(Player* listener, OllamaStarters::Turn const& turn)
+{
+    using OllamaStarters::Opening;
+    Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(static_cast<uint64_t>(turn.bot)));
+    if (!listener || !bot || bot == listener)
+        return Opening::Refused;
+
+    OllamaBridge::WorldScope scope;
+    Refused refused = Refused::No;
+    if (!BridgeOpen(bot, listener, StarterSource(turn.where), std::string(), turn.cause, false, turn.scopeKey, nullptr,
+                    &scope, &refused, OllamaStarters::Announces(turn.entry.StarterKind)))
+    {
+        if (refused == Refused::No)
+            return Opening::Refused;
+
+        if (refused != Refused::Ceiling)
+            return Opening::Later;
+
+        if (!turn.ceiled)
+            Governor_NoteRateBlocked();
+        return Opening::Ceiling;
+    }
+
+    g_causeTurns.push_back(std::move(scope));
+    return Opening::Opened;
+}
+
+static_assert(OllamaStarters::GATHER_BOTS == OllamaRouter::MaxListeners, "every bot the cause is offered to is asked");
+
+// LC28b: which of the bots that noticed the same thing says it (LC.1). The turns of bots that could not speak to the
+// listener are dropped; false: not asked, the one left needs no question
+bool AskWhoSpeaks(Player* listener, uint64_t id, std::vector<OllamaStarters::Turn>& turns)
+{
+    if (g_lineCeiling.Full(OllamaBridge::Now().steadyMs, g_GlobalMessagesPerMinute))
+    {
+        Governor_NoteRateBlocked();
+        turns.clear();
+        return false;
+    }
+
+    OllamaRouter::Ask ask;
+    std::erase_if(turns,
+                  [listener, &ask](OllamaStarters::Turn const& turn)
+                  {
+                      Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(static_cast<uint64_t>(turn.bot)));
+                      if (!bot || bot == listener)
+                          return true;
+
+                      OllamaRouter::Listener candidate = ReadCandidate(bot, listener);
+                      if (!ReadListener(bot, listener, StarterSource(turn.where), {}, candidate))
+                          return true;
+
+                      ask.listeners.push_back(std::move(candidate));
+                      return false;
+                  });
+    if (turns.size() < 2)
+        return false;
+
+    uint64_t const listenerGuid = listener->GetGUID().GetRawValue();
+    std::size_t const count = turns.size();
+    ask.where = OllamaRouter::Where::Nearby;
+    ask.kind = OllamaRouter::EventKind::Starter;
+    // Nobody spoke: the router's words for a starter name no speaker, the wire wants one
+    ask.controllerGuid = ask.speakerGuid = listenerGuid;
+    ask.speakerName = listener->GetName();
+    ask.text = turns.front().cause;
+    auto const done = [id, listenerGuid, count](std::vector<OllamaRouter::Pick> const& picks)
+    {
+        ForgetAnsweredTurns();
+        Player* listener = ObjectAccessor::FindConnectedPlayer(ObjectGuid(listenerGuid));
+        std::string_view const outcome = g_starterReader.Answer(
+            id, picks.empty() ? 0 : static_cast<uint32_t>(picks.front().guid), StarterNowMs(),
+            static_cast<uint32_t>(g_causeTurns.size()), g_StarterTurns, CauseBusy, PersonWaits,
+            [listener](OllamaStarters::Turn const& turn) { return OpenStarter(listener, turn); });
+        LOG_INFO("module.ollamachat", "Bridge starter route for {}: {} bots asked, {}",
+                 listener ? listener->GetName() : std::string("a player gone"), count, outcome);
+    };
+    if (OllamaDispatch_Route(std::move(ask), done))
+        return true;
+
+    turns.clear();
+    return false;
+}
 }  // namespace
 
 bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text, bool addressed,
@@ -996,16 +1102,12 @@ std::size_t OllamaChat_BridgeLinesLastMinute() { return g_lineCeiling.LastMinute
 
 void OllamaChat_BridgeStarters()
 {
-    using namespace OllamaBridge;
-    using OllamaStarters::Opening;
     StarterMgr const& starters = StarterMgr::Instance();
     if (!OllamaStarters::ShouldRead(g_Enable, !OllamaDispatch_BridgeWorld().Selected().epoch.empty(),
                                     starters.Online()))
         return;
 
-    auto const now = Now();
-    std::erase_if(g_causeTurns,
-                  [now](WorldScope const& scope) { return !OllamaDispatch_BridgeWorld().PendingFor(scope, now); });
+    ForgetAnsweredTurns();
     std::vector<ObjectGuid> listeners = starters.Listeners();
     std::vector<uint64_t> online;
     for (ObjectGuid const& guid : listeners)
@@ -1015,22 +1117,11 @@ void OllamaChat_BridgeStarters()
     std::stable_partition(listeners.begin(), listeners.end(),
                           [](ObjectGuid const& guid) { return g_starterReader.Waits(guid.GetRawValue()) != 0; });
     uint64_t const nowMs = StarterNowMs();
-    // A player's raw guid is its counter (HighGuid::Player is 0), the starters' bot id
-    auto const busy = [](uint32_t bot)
-    {
-        return std::any_of(g_causeTurns.begin(), g_causeTurns.end(),
-                           [bot](WorldScope const& scope) { return scope.botGuid == bot; });
-    };
-    ForgetAnsweredLines(now);
-    auto const waits = [](std::string const& key)
-    {
-        return g_routedLines.Has(key) || std::any_of(g_personLines.begin(), g_personLines.end(),
-                                                     [&key](auto const& line) { return line.first == key; });
-    };
     for (ObjectGuid const& guid : listeners)
     {
         std::vector<StarterRules::Entry> const entries = starters.Since(guid, g_starterReader.Mark(guid.GetRawValue()));
-        if (entries.empty() && !g_starterReader.Waits(guid.GetRawValue()))
+        if (entries.empty() && !g_starterReader.Waits(guid.GetRawValue()) &&
+            !g_starterReader.Gathering(guid.GetRawValue()))
             continue;
 
         // Checked before the reader takes anything: a listener that is no human consumes nothing
@@ -1040,47 +1131,23 @@ void OllamaChat_BridgeStarters()
 
         auto const scopeKey = [listener](StarterRules::Scope where)
         { return BridgeWakeScopeKey(listener, StarterSource(where)); };
-        auto const open = [listener](OllamaStarters::Turn const& turn)
-        {
-            Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(static_cast<uint64_t>(turn.bot)));
-            if (!bot || bot == listener)
-                return Opening::Refused;
-
-            ChatChannelSourceLocal const source = StarterSource(turn.where);
-            WorldScope scope;
-            Refused refused = Refused::No;
-            if (!BridgeOpen(bot, listener, source, std::string(), turn.cause, false,
-                            BridgeWakeScopeKey(listener, source), nullptr, &scope, &refused,
-                            OllamaStarters::Announces(turn.entry.StarterKind)))
-            {
-                if (refused == Refused::No)
-                    return Opening::Refused;
-
-                if (refused != Refused::Ceiling)
-                    return Opening::Later;
-
-                if (!turn.ceiled)
-                    Governor_NoteRateBlocked();
-                return Opening::Ceiling;
-            }
-
-            g_causeTurns.push_back(std::move(scope));
-            return Opening::Opened;
-        };
-        OllamaStarters::Pass const pass =
-            g_starterReader.Take(guid.GetRawValue(), entries, nowMs, static_cast<uint32_t>(g_causeTurns.size()),
-                                 g_StarterTurns, busy, StarterStillTrue, scopeKey, waits, open);
+        OllamaStarters::Pass const pass = g_starterReader.Take(
+            guid.GetRawValue(), entries, nowMs, static_cast<uint32_t>(g_causeTurns.size()), g_StarterTurns, CauseBusy,
+            StarterStillTrue, scopeKey, PersonWaits, [listener](OllamaStarters::Turn const& turn)
+            { return OpenStarter(listener, turn); }, [listener](uint64_t id, std::vector<OllamaStarters::Turn>& turns)
+            { return AskWhoSpeaks(listener, id, turns); });
         for (StarterRules::Entry const& entry : pass.unheard)
             if (Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(static_cast<uint64_t>(entry.Bot))))
                 EventLog::Emit(bot, EventLog::EventType::StarterDrop, "unheard", entry.Salience,
                                static_cast<int64_t>(entry.StarterKind));
-        // A pass that only looked at waiting announcements again says nothing
-        if (!entries.empty() || !pass.turns.empty() || !pass.unheard.empty())
+        // A pass that only looked at waiting announcements and gathering chatter again says nothing
+        if (!entries.empty() || !pass.turns.empty() || !pass.unheard.empty() || pass.settled)
             LOG_INFO("module.ollamachat",
                      "Bridge starters for {}: {} read, {} opened, {} stale, {} busy, {} capped, {} grouped, "
-                     "{} over budget, {} behind a waiting line, {} waiting, {} unheard",
+                     "{} over budget, {} behind a waiting line, {} gathering, {} asked, {} waiting, {} unheard",
                      listener->GetName(), entries.size(), pass.turns.size(), pass.stale, pass.busy, pass.capped,
-                     pass.grouped, pass.budgeted, pass.behind, pass.waiting, pass.unheard.size());
+                     pass.grouped, pass.budgeted, pass.behind, pass.held, pass.asked, pass.waiting,
+                     pass.unheard.size());
     }
 }
 
@@ -1094,6 +1161,7 @@ void OllamaChat_BridgeReset()
 {
     g_bridgeBindings.clear();
     g_routedLines.Clear();  // Their questions are dropped with the bridge and never answered.
+    g_starterReader.ForgetQuestions();
 }
 
 void OllamaChat_BridgeRefresh()
