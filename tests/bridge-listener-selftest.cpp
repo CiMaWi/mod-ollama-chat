@@ -408,13 +408,15 @@ void Configuration()
         Check(!h.listener.Configure(true, bad, Token) && !h.listener.Running(), "invalid port leaves it off");
     Check(h.logs.size() == 4 && h.logs[0].find("ChannelPort must be 1024-65535") != std::string::npos,
           "one fixed warning per invalid port");
-    Check(!h.listener.Configure(true, port, "short") && !h.listener.Configure(true, port, std::string(257, 'a')) &&
+    Check(!h.listener.Configure(true, port, "short") && !h.listener.Configure(true, port, std::string(513, 'a')) &&
               !h.listener.Configure(false, port, Token) && !h.listener.Running() && h.listener.Starts() == 0,
           "invalid token or disabled channel leaves it off");
     Check(h.listener.Configure(true, port, Token) && h.listener.Starts() == 1 && h.listener.Port() == port &&
               LoopbackOnly(port),
           "valid settings start one 127.0.0.1 listener");
     Check(h.listener.Configure(true, port, Token) && h.listener.Starts() == 1, "same settings do not restart");
+    h.listener.Tend();
+    Check(h.listener.Running() && h.listener.Starts() == 1, "tending a running listener leaves it alone");
     uint16_t const moved = FreePort();
     Check(h.listener.Configure(true, moved, Token) && h.listener.Starts() == 2 && h.listener.Port() == moved,
           "a new port restarts the listener");

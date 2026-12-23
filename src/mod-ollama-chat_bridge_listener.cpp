@@ -179,6 +179,18 @@ bool ChannelListener::Configure(bool enabled, uint32_t port, std::string token)
     return StartLocked(port, std::move(token));
 }
 
+void ChannelListener::Tend()
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (!_run || _run->server.is_running())
+        return;
+    uint32_t const port = _run->port;
+    std::string token = _run->token;
+    Write(true, "[Ollama Chat] Bridge channel listener ended by itself; starting it again.");
+    StopLocked(false);
+    StartLocked(port, std::move(token));
+}
+
 void ChannelListener::Stop()
 {
     std::lock_guard<std::mutex> lock(_mutex);

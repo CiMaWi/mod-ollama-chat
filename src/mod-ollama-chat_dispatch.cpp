@@ -883,6 +883,7 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
     if (!g_Enable)
         return;  // Disabled: nothing else (OnUpdate calls this tick in that state too).
     // Bounded independent reverse lane; no HTTP, waits or generation-worker dependency.
+    g_bridgeListener.Tend();
     g_bridgeChannel.Update(&phase);
     // DS.14 (c), J6e-c: watches, post-map-join, at most every 500 ms and nothing at all while none exists.
     if (g_bridgeChannel.Watches().Due(OllamaBridge::Now()))
