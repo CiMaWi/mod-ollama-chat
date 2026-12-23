@@ -73,11 +73,13 @@ places) share one entry shape: row, name, value and extra, and text when the gam
 LCB1e: the row word is the game's (playerbots' `BotStateItem::word`, its words in `BridgeTexts.h`), forwarded as
 it comes: any word of 1..64 characters `[a-z_]` passes, an entry without such a word is dropped, and the
 bridge decides what each word shows. A topic's result holds at most its catalogue row's limit of entries (the
-`limit` of the catalogue answer) within the 8 KB bound; the module keeps no word or limit table of its own.
+`limit` of the catalogue answer) within the 16 KB bound; the module keeps no word or limit table of its own.
 Quest entries are title, status (active, complete, failed, given_up), done and needed; a given_up entry (LC32b,
 at most three, after the log) may add reason (no_time, nothing_found, no_ender, too_hard).
 The record topics (LC7: history, lately, known) add text, one in-world sentence of 1..200 bytes
-(`ChannelMaxTopicText`, cut on a character boundary); an entry without one is dropped.
+(`ChannelMaxTopicText`, cut on a character boundary); an entry without one is dropped. A history entry of a permanent
+event also carries `event` (its record event id) with either `colour` (its line, at most 160 bytes) or
+`coloured: false` (LC20c).
 Retirement selects no new epoch until the old work has drained.
 
 LC3: the acts and the topic words are playerbots' (its catalogue rows and `TopicRows`).

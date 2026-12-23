@@ -514,6 +514,18 @@ void FactsChecks()
     PutFacts(request, facts);
     Check(InputWire(request)["facts"]["phrase"] == std::string(96, 'p'), "lc10: phrase cut at 96 bytes");
 
+    // LC20c: the bot's past, ten statements of 240 bytes whole and in order; without one, no key.
+    facts = FullFacts();
+    PutFacts(request, facts);
+    Check(!InputWire(request)["facts"].contains("before"), "lc20c: a bot without a past sends no before key");
+    for (int i = 0; i < 11; ++i)
+        facts.lasting.before.push_back(std::string(1, static_cast<char>('a' + i)) + std::string(239, 'x'));
+    PutFacts(request, facts);
+    auto const before = InputWire(request)["facts"]["before"];
+    Check(before ==
+              nlohmann::json(std::vector<std::string>(facts.lasting.before.begin(), facts.lasting.before.begin() + 10)),
+          "lc20c: ten statements of 240 bytes arrive whole and in order, an eleventh is dropped");
+
     // LC18e: visits in the reader's order, land only when given, an entry without its name or kind dropped, at most 24.
     facts = FullFacts();
     facts.lasting.visits = {{"The Deadmines", "dungeon", "Eastern Kingdoms", 60},

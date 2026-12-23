@@ -15,6 +15,7 @@
 #include <utility>
 #include <variant>
 
+#include "PastRules.h"
 #include "mod-ollama-chat_bridge_json.h"
 
 namespace OllamaBridge
@@ -244,6 +245,7 @@ bool FactsJson(BotWho const& bot, PlayerbotBridge::BotFacts const& facts, nlohma
     PutPairList(json, "standing", facts.standing, MaxFactStanding, "faction", "word");
     PutFact(json, "guild", facts.guild);
     PutTextList(json, "relatives", facts.relatives, MaxFactRelatives, MaxFactBytes);
+    PutTextList(json, "before", facts.before, PastRules::MAX_STATEMENTS, PastRules::MAX_STATEMENT_BYTES);
     PutVisitList(json, facts.visits);
     return true;
 }

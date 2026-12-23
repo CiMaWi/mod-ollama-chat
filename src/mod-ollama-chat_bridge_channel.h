@@ -17,7 +17,7 @@ namespace OllamaBridge
 // 120 s and the ledger holds live routes only, so it holds no more routes than the world has tickets.
 constexpr std::size_t ChannelMaxRouteIds = 64;
 constexpr std::size_t ChannelMaxUnits = 40;
-constexpr std::size_t ChannelMaxTopicBytes = 8192;  // DS.14 (d): one bot_state topic's entries, encoded.
+constexpr std::size_t ChannelMaxTopicBytes = 16384;  // DS.14 (d): one bot_state topic's entries, encoded.
 constexpr std::size_t ChannelMaxTopicName = 64;     // Bytes of one entry's name, cut on a character boundary.
 constexpr std::size_t ChannelMaxTopicText = 200;    // LC7: bytes of a record topic entry's sentence, cut the same.
 
@@ -166,6 +166,8 @@ struct StateEntry
     int64_t second = 0;
     std::string text = {};  // A default, so older brace inits stay complete.
     std::string side = {};  // LC18g: a place row's side (alliance, horde, neutral); sent only when one of them.
+    uint32_t event = 0;     // LC20c: a permanent history row's record event id; 0: none.
+    std::string colour = {};  // LC20c: that event's colour line; empty: not coloured yet.
 };
 
 struct ChannelQuery

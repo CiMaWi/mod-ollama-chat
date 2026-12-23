@@ -417,6 +417,16 @@ bool TopicEntry(PlayerbotBridge::BotStateTopic topic, StateEntry const& entry, J
                      {"text", text},
                      {"value", std::clamp<int64_t>(entry.first, 0, UINT32_MAX)},
                      {"extra", std::clamp<int64_t>(entry.second, 0, UINT32_MAX)}};
+            // LC20c: history alone names a permanent event, with its colour line or that it has none yet.
+            if (topic == PlayerbotBridge::BotStateTopic::History && entry.event)
+            {
+                value["event"] = entry.event;
+                auto const colour = TopicText(entry.colour, PastRules::MAX_COLOUR_BYTES);
+                if (colour.empty())
+                    value["coloured"] = false;
+                else
+                    value["colour"] = colour;
+            }
             return true;
         }
         default:  // From Needs on: the lines form above.

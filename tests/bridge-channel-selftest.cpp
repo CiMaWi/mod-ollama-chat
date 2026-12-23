@@ -477,7 +477,7 @@ Json Topic(Fixture& f, std::string const& id, BotStateTopic topic, std::vector<S
     Check(json.size() == 9 && json.at("type") == "query.result" && json.at("topic") == StateTopicName(topic) &&
               json.at("entries").is_array() && !json.contains("units"),
           "topic result shape");
-    Check(json.at("entries").dump().size() <= ChannelMaxTopicBytes, "topic entries within 8 KB");
+    Check(json.at("entries").dump().size() <= ChannelMaxTopicBytes, "topic entries within 16 KB");
     return json.at("entries");
 }
 
@@ -700,6 +700,27 @@ void Topics()
               entries.at(2).at("row") == "deed" && entries.at(3).at("text") == std::string(ChannelMaxTopicText, 's'),
           "history rows: row (any word the game sends), name, text, value, extra; a missing or bad sentence drops the "
           "entry, a long one is cut");
+    // LC20c: a permanent event row names its event with its line or `coloured: false`; other rows carry no such key.
+    entries = Topic(f, "history-events", BotStateTopic::History,
+                    {{"kill", "event", 3, 0, "You slew Hogger.", "", 1207, "He fell hard."},
+                     {"level", "event", 2, 0, "You reached level 40.", "", 1208, ""},
+                     {"Westfall", "zone", 2, 0, "You have spent time in Westfall."}});
+    std::set<std::string> const plain = {"row", "name", "text", "value", "extra"};
+    Check(entries.size() == 3 && Keys(entries.at(0), {"row", "name", "text", "value", "extra", "event", "colour"}) &&
+              entries.at(0).at("event") == 1207 && entries.at(0).at("colour") == "He fell hard." &&
+              Keys(entries.at(1), {"row", "name", "text", "value", "extra", "event", "coloured"}) &&
+              entries.at(1).at("event") == 1208 && entries.at(1).at("coloured") == false && Keys(entries.at(2), plain),
+          "history events: an id with its colour line or coloured false; a row without an event has neither");
+    std::vector<StateEntry> full;
+    for (int i = 0; i < 24; ++i)
+    {
+        std::string const number = std::to_string(100 + i);
+        full.push_back({"kill " + number, "event", i, 0, number + std::string(197, 't'), "",
+                        static_cast<uint32_t>(i + 1), std::string(160, 'c')});
+    }
+    entries = Topic(f, "history-full", BotStateTopic::History, full);
+    Check(entries.size() == 24 && entries.dump().size() > 8192 && entries.at(23).at("colour") == std::string(160, 'c'),
+          "history: 24 full rows with their lines all arrive");
     entries = Topic(f, "known", BotStateTopic::Known,
                     {{"Aldric", "bot", 0, 2, "Aldric, a human paladin, fought beside you."}, {"Brug", "bot", 1, 1, ""}});
     Check(entries.size() == 1 && entries.at(0).at("name") == "Aldric" && entries.at(0).at("extra") == 2,
