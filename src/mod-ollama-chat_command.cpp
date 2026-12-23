@@ -4,8 +4,6 @@
 #include "mod-ollama-chat_dispatch.h"
 #include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_response.h"
-#include "mod-ollama-chat_roleplay.h"
-#include "mod-ollama-chat-utilities.h"
 #include "mod-ollama-chat_lab.h"
 #include "BridgeAbilities.h"
 #include "BridgeIntentEffect.h"
@@ -149,7 +147,6 @@ bool OllamaChatConfigCommand::HandleOllamaReloadCommand(ChatHandler* handler)
 {
     sConfigMgr->Reload();
     LoadOllamaChatConfig();
-    Roleplay_Load();
 
     handler->SendSysMessage("OllamaChat: Configuration reloaded from conf!");
     return true;
@@ -177,19 +174,12 @@ bool OllamaChatConfigCommand::HandleOllamaStatusCommand(ChatHandler* handler)
                              (unsigned long long)dispatch.totalSubmitted,
                              (unsigned long long)dispatch.totalDelivered,
                              (unsigned long long)dispatch.totalFailed);
-    handler->PSendSysMessage("Dropped: {} queue-full, {} empty-after-cleanup",
-                             (unsigned long long)dispatch.totalDroppedQueueFull,
-                             (unsigned long long)dispatch.totalDroppedEmpty);
+    handler->PSendSysMessage("Dropped: {} queue-full", (unsigned long long)dispatch.totalDroppedQueueFull);
 
-    handler->PSendSysMessage("Governor: {} bots, {} scopes tracked, {} requests in the last minute",
-                             gov.trackedBots, gov.trackedScopes, OllamaChat_BridgeLinesLastMinute());
-    handler->PSendSysMessage("Blocked: {} cooldown, {} rate, {} repetition",
-                             gov.blockedCooldown, gov.blockedRate, gov.blockedRepetition);
+    handler->PSendSysMessage("Governor: {} requests in the last minute, {} blocked by the rate",
+                             OllamaChat_BridgeLinesLastMinute(), gov.blockedRate);
 
-    handler->PSendSysMessage("Roleplay: {} (strictness {})   Emote reactions: {}",
-                             g_RoleplayEnable ? "on" : "off",
-                             (uint32)g_RoleplayStrictness,
-                             g_EnableEmoteReactions ? "on" : "off");
+    handler->PSendSysMessage("Roleplay: {}", g_RoleplayEnable ? "on" : "off");
 
     if (!dispatch.lastError.empty())
         handler->PSendSysMessage("|cffff0000Last error:|r {}", dispatch.lastError);

@@ -67,8 +67,7 @@ substring test on them breaks on a non-English realm.
 Match on channel id plus zone-name containment the way
 `PlayerbotAI::SayToChannel` does, and carry the channel's *actual* name and id
 into the request. Getting this wrong silently loses the line, and also splits
-the governor's scope key so lines in the same channel stop sharing a cooldown
-and a repetition history.
+the governor's scope key, the name of the conversation space.
 
 ## Script registration facts (verified against this fork)
 

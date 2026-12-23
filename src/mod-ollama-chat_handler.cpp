@@ -17,7 +17,6 @@
 #include "mod-ollama-chat_bridge_adapter.h"
 #include "mod-ollama-chat_config.h"
 #include "mod-ollama-chat_dispatch.h"
-#include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_roleplay.h"
 
 const char* ChatChannelSourceLocalStr[] =
@@ -272,11 +271,6 @@ void OllamaChatMaintenance::OnPlayerLogout(Player* player)
     if (!player)
         return;
 
-    // These maps used to grow for the lifetime of the process, and the event
-    // cooldown one was keyed on a raw Player* that could be recycled by a
-    // different character at the same address.
-    const ObjectGuid guid = player->GetGUID();
-
-    Governor_OnPlayerLogout(guid);
-    OllamaDispatch_BridgeWatchLogout(guid.GetRawValue());  // J6e-c: its watches (as bot or partner) end now.
+    // J6e-c: its watches (as bot or partner) end now.
+    OllamaDispatch_BridgeWatchLogout(player->GetGUID().GetRawValue());
 }

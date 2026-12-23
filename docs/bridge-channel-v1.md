@@ -1,7 +1,7 @@
 # Shared game channel policy and runtime integration (J5)
 
-The Codex adapter (observer routes, native listener) left the live paths with LCB0; parked in
-`retired/codex-observer/` (CS.20).
+The Codex adapter (observer routes, native listener) left the live paths with LCB0 and the tree with consolidation 3
+(CN11b); git history holds it.
 
 `src/mod-ollama-chat_bridge_channel.{h,cpp}` is a production plain-value/state helper. It does not create a
 listener, acknowledge game activation, read game objects, queue work, execute commands or integrate native tools.

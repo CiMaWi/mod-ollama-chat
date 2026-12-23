@@ -1,84 +1,35 @@
 #ifndef MOD_OLLAMA_CHAT_GOVERNOR_H
 #define MOD_OLLAMA_CHAT_GOVERNOR_H
 
-#include "ObjectGuid.h"
-#include <string>
 #include <cstdint>
+#include <string>
 
 // --------------------------------------------------------------------------
 // Conversation governor.
 //
-// Two independent brakes, because bot chat fails in different ways (how long
-// bots may talk to each other is mod-ollama-chat_bridge_chains.h):
+// Every bridge line has a cause with its own limit, so nothing paces or scores
+// a line here (how long bots may talk to each other is
+// mod-ollama-chat_bridge_chains.h). The one limit is the ceiling on requests
+// per minute (mod-ollama-chat_ceiling.h), asked before the model; this file
+// counts what it refused, and names a conversation space.
 //
-//   1. Cooldowns and rates  -- stops one bot, or one crowd, dominating.
-//   2. Repetition scoring   -- stops the same line, and the same opener,
-//                              being said twice.
-//
-// All entry points are mutex-guarded; the dispatcher consults some of these
-// from worker threads.
+// World thread only.
 // --------------------------------------------------------------------------
 
 // Build the key that identifies a conversation space. Channel messages key on
 // the channel name, guild chat on the guild id, party/raid on the group, and
-// say/yell on the zone so that proximity chat in one zone does not rate-limit
-// another.
+// say/yell on the zone.
 std::string Governor_MakeScopeKey(const char* sourceName, uint32_t channelId,
                                   const std::string& channelName,
                                   uint32_t guildId, uint32_t groupOrZoneId);
 
-// --- cooldowns and rate limits -------------------------------------------
-
-// Checks per-bot cooldown, per-scope cooldown, scope rate and global rate.
-// On success the send is reserved (all counters advance), so call this exactly
-// once per message actually being committed.
-// `directAddress` marks a reply the bot owes someone who spoke straight to it
-// -- a whisper. Those skip the per-bot and per-scope pacing cooldowns, which
-// exist to stop ambient chatter running hot and have no business silencing an
-// answer to a direct question. The global messages-per-minute ceiling still
-// applies: that one protects the LLM backend, not the pacing.
-bool Governor_TryConsumeSend(ObjectGuid botGuid, const std::string& scopeKey,
-                             bool directAddress = false);
-
-// Same checks without reserving, for deciding whether to spend an LLM call.
-bool Governor_CanSend(ObjectGuid botGuid, const std::string& scopeKey,
-                      bool directAddress = false);
-
-// GR28a: the bridge's line ceiling refused a request (counted with the other rate blocks).
+// GR28a: the bridge's line ceiling refused a request.
 void Governor_NoteRateBlocked();
-
-// --- repetition -----------------------------------------------------------
-
-// True when text is too close to something this bot said recently, or to
-// something recently said in this scope, or reuses a recent opener.
-bool Governor_IsRepetitive(ObjectGuid botGuid, const std::string& scopeKey,
-                           const std::string& text);
-
-void Governor_RecordUtterance(ObjectGuid botGuid, const std::string& scopeKey,
-                              const std::string& text);
-
-// Similarity in [0,1]; exposed for the .ollama status command and testing.
-float Governor_Similarity(const std::string& a, const std::string& b);
-
-// --- per-feature debounces -----------------------------------------------
-
-bool Governor_TryConsumeEmoteReaction(ObjectGuid botGuid, ObjectGuid playerGuid);
-
-// --- maintenance ----------------------------------------------------------
-
-void Governor_OnPlayerLogout(ObjectGuid guid);
-void Governor_Update();   // prune expired state; called from the world tick
-void Governor_Reset();
 
 // Snapshot for the .ollama status command.
 struct GovernorStats
 {
-    uint32_t trackedBots;
-    uint32_t trackedScopes;
-    uint32_t sendsLastMinute;
-    uint32_t blockedCooldown;
     uint32_t blockedRate;
-    uint32_t blockedRepetition;
 };
 GovernorStats Governor_GetStats();
 

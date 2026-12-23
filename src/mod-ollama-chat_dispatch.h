@@ -66,14 +66,15 @@ struct OllamaChatRequest
     std::string            channelName;
     uint32_t               channelId = 0;
 
-    // The governor's pacing scope.
+    // The conversation space the line belongs to (Governor_MakeScopeKey).
     std::string scopeKey;
 
     // This line was aimed at this bot in particular -- whispered, named, or
     // said in a small party it belongs to -- rather than said to the room.
     // Decided on the world thread at submit time, where the Group is live, and
-    // carried here so delivery does not have to guess it back from `source`.
-    // Direct address skips the pacing cooldowns and repetition suppression.
+    // carried here so delivery does not have to guess it back from `source`:
+    // a failed answer to a direct address says the outage line, any other is
+    // silent.
     bool directAddress = false;
 
     // LC29c: the lines before this one, when it answers another bot.
@@ -87,7 +88,8 @@ struct OllamaChatRequest
 };
 
 // World-only adapter. Null by default: b2a cannot produce effects until b2b supplies real game validation.
-// Called afresh before cleanup and each effect; must not cache game pointers or accept wire-authored authority.
+// Called afresh when a request is registered, when its reply is prepared and when it is due (CN4b); must not cache game
+// pointers or accept wire-authored authority.
 using OllamaBridgeObserver = bool (*)(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard&);
 void OllamaDispatch_SetBridgeObserver(OllamaBridgeObserver observer);
 bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldScope const& scope,
@@ -112,6 +114,7 @@ void OllamaChat_BridgeInstallAbilities();
 OllamaBridge::CommandExecutor& OllamaChat_BridgeCommandExecutor();
 void OllamaChat_BridgeRefresh();
 void OllamaChat_BridgeReset();
+// Right after a reply was delivered, in the same call: the binding the due capture refreshed takes the exchange.
 void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::string const& reply);
 // LC29c, world thread, at delivery: whether an answer to another bot may still be said (true for any other line); and
 // what follows a generated line that went out, once its claim is released: another bot may be asked for an answer.
@@ -176,7 +179,6 @@ struct OllamaDispatchStats
     uint64_t totalSubmitted;
     uint64_t totalDelivered;
     uint64_t totalDroppedQueueFull;
-    uint64_t totalDroppedEmpty;
     uint64_t totalFailed;
     std::string lastError;
 };

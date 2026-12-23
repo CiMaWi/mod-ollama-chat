@@ -320,7 +320,6 @@ uint32_t g_TypingSimulationMaxDelay = 1000;
 uint32_t g_MaxQueueDepth = 64;
 uint32_t g_GlobalMessagesPerMinute = 40;
 uint32_t g_DispatchWorkerThreads = 1;
-uint32_t g_MaxReplyLength = 240;  // The legacy clamp; the bridge path never passes it.
 bool g_Enable = true;
 bool g_EnableWhisperReplies = true;
 uint32_t g_StarterTurns = 2;
@@ -378,7 +377,7 @@ OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, Ollama
         throw std::runtime_error("synthetic failure");
     return routerResult;
 }
-bool OllamaIsBotPlayer(Player* player) { return !player->human; }
+bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build()
 {
@@ -797,13 +796,13 @@ void ClaimedScopeTests()
     {
         for (unsigned change = 0; change < 5; ++change)
         {
-            for (unsigned boundary = 2; boundary <= 4; ++boundary)
+            // CN4b: a reply is captured twice, when it is prepared (1) and when it is due (2); 3 is never reached.
+            for (unsigned boundary = 1; boundary <= 3; ++boundary)
             {
                 Reset();
                 Check(Submit(true, {}, 20000), "long-lived request for short scope heartbeat");
                 auto done = Finish();
                 done.bridgeOutcome = outcome;
-                Check(PrepareBridge(done), "scope transition prepared");
                 auto later = OllamaBridge::Now();
                 later.unixMs += OllamaBridge::WorldLivenessMs + 1;
                 later.steadyMs += OllamaBridge::WorldLivenessMs + 1;
@@ -812,14 +811,41 @@ void ClaimedScopeTests()
                 observeCalls = 0;
                 changeScopeOnObserve = boundary;
                 scopeChange = change;
-                DeliverBridge(done, {});
-                Check(routeCalls == (boundary > 3 ? 1u : 0u), "scope loss blocks the next effect after terminal claim");
-                Check(!g_bridgeWorld.Pending(), "terminal exit always releases policy claim");
+                Completion replay;
+                replay.request = done.request;
+                replay.bridgeOutcome = outcome;
+                replay.bridgePrepared = true;
+                replay.text = "Said again.";
+                g_done.push_back(std::move(done));
+                OllamaBotRandomChatter::Tick();  // Prepares and delivers a reply that has no typing delay.
+                unsigned const said = boundary > 2 ? 1u : 0u;
+                Check(routeCalls == said && observeCalls == std::min(boundary, 2u),
+                      "scope loss at either capture ends the reply; there is no third capture");
+                Check(!g_bridgeWorld.Pending() && g_done.empty(), "every exit releases the policy claim");
                 Check(g_bridgeWorld.ObserveScope(gameGuard.scope, OllamaBridge::Now()), "refresh after terminal exit");
-                DeliverBridge(done, {});
-                Check(routeCalls == (boundary > 3 ? 1u : 0u), "same-value scope cannot replay disposed claim");
+                DeliverBridge(replay, {});
+                Check(routeCalls == said, "same-value scope cannot replay disposed claim");
             }
         }
+    }
+    // A reply that waits for its typing delay keeps its place; only the capture at its due time decides.
+    for (bool lost : {true, false})
+    {
+        Reset();
+        Check(Submit(true, {}, 20000), "typed reply admitted");
+        g_done.push_back(Finish());
+        g_EnableTypingSimulation = true;
+        observeCalls = 0;
+        OllamaBotRandomChatter::Tick();
+        Check(observeCalls == 1 && !routeCalls && g_done.size() == 1 && g_done.front().bridgePrepared,
+              "typed reply prepared by one capture, not due yet");
+        OllamaBotRandomChatter::Tick();
+        Check(observeCalls == 1 && g_done.size() == 1, "a waiting reply costs no capture");
+        g_done.front().deliverAt = Clock::now();
+        revokeOnObserve = lost ? 2 : 0;
+        OllamaBotRandomChatter::Tick();
+        Check(observeCalls == 2 && routeCalls == (lost ? 0u : 1u) && g_done.empty() && !g_bridgeWorld.Pending(),
+              "someone who no longer perceives the bot when the reply is due hears nothing");
     }
     Reset();
     Check(Submit(), "one-shot claim admitted");
@@ -894,9 +920,9 @@ void TerminalTests()
     done = Finish();
     Check(PrepareBridge(done), "guard recheck prepared");
     observeCalls = 0;
-    revokeOnObserve = 3;
+    revokeOnObserve = 1;
     DeliverBridge(done, {});
-    Check(!routeCalls, "revalidate again before route");
+    Check(!routeCalls && !g_bridgeWorld.Pending(), "the due capture blocks the route and ends the request");
     done = {};
     Reset();
     Check(Submit(), "cancel admission");
@@ -1805,7 +1831,7 @@ void SplitTests()
     g_TypingSimulationMaxDelay = 0;
     uint64_t const splits = g_bridgeSplit, refusals = g_bridgeRefusedLong;
     auto const before = std::chrono::steady_clock::now();
-    Check(PrepareBridge(done) && done.text == first && done.secondText == second && g_MaxReplyLength == 240,
+    Check(PrepareBridge(done) && done.text == first && done.secondText == second,
           "LC10: the bridge path is not clamped; the reply is split at its sentence end");
     Check(done.deliverAt >= before + std::chrono::milliseconds(100 + reply.size()),
           "LC10: the typing delay covers the whole reply");

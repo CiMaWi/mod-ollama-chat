@@ -2,7 +2,6 @@
 #include "mod-ollama-chat_command.h"
 #include "mod-ollama-chat_config.h"
 #include "mod-ollama-chat_dispatch.h"
-#include "mod-ollama-chat_governor.h"
 
 #include "BridgeIntentEffect.h"
 
@@ -24,17 +23,5 @@ void OllamaBotRandomChatter::OnUpdate(uint32 diff)
         return;
 
     OllamaChat_BridgeStarters();
-
-    static uint32 maintenanceTimer = 0;
-    if (maintenanceTimer <= diff)
-    {
-        maintenanceTimer = 30000;
-        Governor_Update();
-    }
-    else
-    {
-        maintenanceTimer -= diff;
-    }
-
 }
 
