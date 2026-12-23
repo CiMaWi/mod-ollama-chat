@@ -329,6 +329,17 @@ bool g_DisableForParty = false;
 bool g_DisableForGuild = false;
 float g_SayDistance = 25.0f;
 float g_YellDistance = 100.0f;
+uint8_t g_MaxChainDepth = 2;
+// The handler's search: the fixture's bots, of the party for a party line.
+std::vector<Player*> BotsWhoHear(Player* speaker, ChatChannelSourceLocal source)
+{
+    std::vector<Player*> bots;
+    for (Player& player : players)
+        if (&player != speaker && player.online && PlayerbotsMgr::instance().GetPlayerbotAI(&player) &&
+            (source != SRC_PARTY_LOCAL || party.IsMember(player.GetGUID())))
+            bots.push_back(&player);
+    return bots;
+}
 const char* ChatChannelSourceLocalStr[] = {"Undefined", "Say",     "Party", "Raid", "Guild", "Officer",
                                            "Yell",      "Whisper", "8",     "9",    "10",    "11",
                                            "12",        "13",      "14",    "15",   "16",    "General"};
@@ -1843,7 +1854,11 @@ void BotLineTests()
         party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}, {ObjectGuid(44)}};
     };
     auto const line = [](ChatChannelSourceLocal source, unsigned hearer = 2, unsigned speaker = 3)
-    { return BridgeBotLine(&players[0], &players[speaker], &players[hearer], source, "Fine weather for it.", "key"); };
+    {
+        uint64_t const nowMs = StarterNowMs();
+        return BridgeBotLine(&players[0], &players[speaker], &players[hearer], source, "Fine weather for it.",
+                             {1, "key", nowMs, nowMs, {{static_cast<uint32_t>(players[speaker].guid), 0}}});
+    };
     for (auto const source : {SRC_SAY_LOCAL, SRC_YELL_LOCAL, SRC_PARTY_LOCAL})
     {
         fixture();
@@ -1905,6 +1920,265 @@ void BotLineTests()
     acting = ticket;
     acting.request.input.speakerBot.clear();
     Check(!DispatchGuardCurrent(acting, guard, guard, now), "bot line: a bot never passes as a person");
+    AdapterFixture();
+}
+
+// LC29c: what follows a bot's line that went out: another bot may be asked for an answer to it
+void ChainTests()
+{
+    std::string const line = "Hold the door, person3!";
+    std::string const reply = "Ready when you are.";
+    auto const fixture = []
+    {
+        AdapterFixture();
+        OpenChannel();
+        g_starterReader = {};
+        g_causeTurns.clear();
+        g_personLines.clear();
+        g_routedLines.Clear();
+        StarterMgr::Listening.clear();
+        StarterMgr::Queue.clear();
+        g_MaxChainDepth = 2;
+        secondBot = true;
+        players[3].human = players[4].human = false;
+        party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}, {ObjectGuid(44)}, {ObjectGuid(55)}};
+        routerAsked.clear();
+        throwRouter = false;
+        routerResult = {true, {{11, "overheard"}}, {}};
+    };
+    auto const heard = [&](ChatChannelSourceLocal source, std::string const& text)
+    { BridgeHeard(&players[2], source, LANG_COMMON, text, {&players[0], &players[3], &players[4]}); };
+    auto const deliver = []
+    {
+        Completion done = Finish();
+        Check(PrepareBridge(done), "chain: the line is prepared");
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));  // A chain begins after the person's line.
+        DeliverBridge(done, {});
+    };
+    auto const routed = [] { return g_queue.size() == 1 && g_queue[0].route.has_value(); };
+    auto const answer = []
+    {
+        Task task = std::move(g_queue.front());
+        g_queue.pop_front();
+        std::thread([&task] { RunBridgeTask(task); }).join();
+        OllamaBotRandomChatter::Tick();
+    };
+    auto const turn = [](uint64_t bot, std::string const& speaker)
+    {
+        if (g_queue.size() != 1 || g_queue[0].route)
+            return false;
+        auto const& request = g_queue[0].request;
+        auto const& input = request.bridgeTicket.request.input;
+        return request.botGuid == bot && request.chain && input.speakerBot == speaker && input.speechOnly &&
+               !input.directAddress && request.bridgeGuard.hearerGuid == 33;
+    };
+
+    for (auto const source : {SRC_PARTY_LOCAL, SRC_SAY_LOCAL, SRC_YELL_LOCAL})
+        for (uint8_t const bound : {uint8_t(2), uint8_t(3)})
+        {
+            fixture();
+            g_MaxChainDepth = bound;
+            players[4].combat = true;
+            heard(source, line);
+            deliver();
+            Check(routed() && routeCalls == 1 && routerAsked.empty(), "chain: a reply is asked about once it is said");
+            {
+                OllamaRouter::Ask const& ask = g_queue[0].route->request.ask;
+                Check(ask.kind == OllamaRouter::EventKind::BotLine &&
+                          ask.where ==
+                              (source == SRC_PARTY_LOCAL ? OllamaRouter::Where::Party : OllamaRouter::Where::Nearby) &&
+                          ask.controllerGuid == 33 && ask.speakerGuid == 44 && ask.speakerName == "Person3" &&
+                          ask.text == reply,
+                      "chain: the question holds the bot's line and the person who hears it");
+                Check(ask.listeners.size() == 2 && ask.listeners[0].guid == 11 && ask.listeners[1].guid == 55 &&
+                          ask.listeners[1].isBusy && !ask.listeners[0].isBusy,
+                      "chain: the other bots are its listeners");
+            }
+            answer();
+            Check(turn(11, "Person3") && g_queue[0].request.bridgeTicket.request.input.text == reply,
+                  "chain: the bot it names answers the bot");
+            deliver();
+            Check(routeCalls == 2, "chain: the answer goes out");
+            if (bound == 2)
+                Check(g_queue.empty(), "chain: two lines and it ends");
+            else
+                Check(routed() && g_queue[0].route->request.ask.speakerGuid == 11 &&
+                          g_queue[0].route->request.ask.controllerGuid == 33,
+                      "chain: a longer one goes on for the same person");
+        }
+
+    fixture();
+    routerResult.picks.clear();
+    heard(SRC_PARTY_LOCAL, line);
+    deliver();
+    answer();
+    Check(g_queue.empty() && routeCalls == 1, "chain: the router names nobody and nobody answers");
+
+    // Lines that ask nobody
+    auto const alone = [&](auto const& change, ChatChannelSourceLocal source, char const* what)
+    {
+        fixture();
+        change();
+        heard(source, line);
+        deliver();
+        Check(routeCalls == 1 && g_queue.empty(), what);
+    };
+    alone([] { g_MaxChainDepth = 1; }, SRC_SAY_LOCAL, "chain: bots that never answer bots ask nobody");
+    alone([] { g_MaxChainDepth = 0; }, SRC_SAY_LOCAL, "chain: the same for none");
+    alone([] { players[0].team = players[4].team = 1; }, SRC_SAY_LOCAL, "chain: no listener, no question");
+    alone([] { apiResult.ok = false; }, SRC_PARTY_LOCAL, "chain: nobody answers the outage line");
+    alone([] { players[2].guild = players[3].guild = players[0].guild = 7; }, SRC_WHISPER_LOCAL,
+          "chain: a whisper stays private");
+    rateBlockedCalls = 0;
+    alone([] { g_GlobalMessagesPerMinute = 1; }, SRC_SAY_LOCAL, "chain: at the ceiling the router is not asked");
+    Check(rateBlockedCalls == 1, "chain: and that is counted");
+    fixture();
+    players[0].guild = players[2].guild = players[3].guild = players[4].guild = 7;
+    heard(SRC_GUILD_LOCAL, line);
+    {
+        Completion done = Finish();
+        Check(PrepareBridge(done), "chain: guild line prepared");
+        OllamaWorldSnapshot world;
+        world.Build();
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        DeliverBridge(done, world);
+    }
+    Check(routeCalls == 1 && g_queue.empty(), "chain: a guild reply asks nobody");
+
+    // One other bot is still asked about: it owes the first nothing
+    fixture();
+    players[4].team = 1;
+    heard(SRC_SAY_LOCAL, line);
+    deliver();
+    Check(routed() && g_queue[0].route->request.ask.listeners.size() == 1, "chain: a lone listener is no answer yet");
+
+    // A reply in two messages is one line, as far as it went out
+    std::string const first = std::string(199, 'a') + ".";
+    std::string const second = std::string(198, 'b') + "!";
+    for (unsigned const failAt : {0u, 2u})
+    {
+        fixture();
+        apiResult.text = first + " " + second;
+        routeFailAt = failAt;
+        heard(SRC_SAY_LOCAL, line);
+        deliver();
+        Check(routed() && g_queue[0].route->request.ask.text == (failAt ? first : first + " " + second),
+              "chain: the question holds what was said");
+    }
+    fixture();
+    routeFailAt = 1;
+    heard(SRC_SAY_LOCAL, line);
+    deliver();
+    Check(g_queue.empty(), "chain: a line that did not go out asks nobody");
+
+    // Two bots answer the person: the first line waits for the second, whose line may be answered
+    fixture();
+    routerResult.picks = {{44, "asked_group"}, {55, "asked_group"}};
+    heard(SRC_PARTY_LOCAL, "Can anyone hold the door?");
+    answer();
+    Check(g_queue.size() == 2, "chain: two bots answer the person");
+    deliver();
+    Check(g_queue.size() == 1 && !g_queue[0].route, "chain: nobody is asked while the person waits for an answer");
+    deliver();
+    Check(routed() && g_queue[0].route->request.ask.speakerGuid == 55, "chain: then the last reply is asked about");
+
+    // What changed while the router thought, and while the answer was made
+    auto const meanwhile = [&](bool answering, auto const& change, char const* what)
+    {
+        fixture();
+        heard(SRC_SAY_LOCAL, line);
+        deliver();
+        Check(routed(), "chain: asked");
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        if (answering)
+        {
+            answer();
+            Check(turn(11, "Person3"), "chain: the answer is made");
+            change();
+            Completion done = Finish();
+            if (PrepareBridge(done))
+                DeliverBridge(done, {});
+        }
+        else
+        {
+            change();
+            answer();
+        }
+        Check(routeCalls == 1 && g_queue.empty(), what);
+    };
+    for (bool const answering : {false, true})
+    {
+        meanwhile(
+            answering, [&] { BridgeHeard(&players[2], SRC_SAY_LOCAL, LANG_COMMON, "Wait.", {}); },
+            "chain: a person's line ends it, also one no bot can answer");
+        meanwhile(
+            answering, [] { g_routedLines.Add(BridgeWakeScopeKey(&players[2], SRC_SAY_LOCAL)); },
+            "chain: a person's waiting line ends it");
+        meanwhile(answering, [] { players[2].online = false; }, "chain: the person gone, it ends");
+        meanwhile(answering, [] { players[2].distance = 1000; }, "chain: out of the person's hearing it ends");
+        meanwhile(answering, [] { players[0].online = false; }, "chain: the answering bot gone, it ends");
+        meanwhile(answering, [] { players[3].online = false; }, "chain: the bot it would answer gone, it ends");
+        g_routedLines.Clear();
+    }
+    meanwhile(false, [] { routerResult.picks = {{44, "overheard"}}; }, "chain: no bot answers itself");
+    fixture();
+    heard(SRC_SAY_LOCAL, line);
+    deliver();
+    RetireBridgeWork();
+    OllamaBotRandomChatter::Tick();
+    Check(routeCalls == 1 && g_queue.empty() && g_done.empty(), "chain: a reload drops the question");
+
+    // A starter's line: chatter may be answered and its place counts from when it was said, an announcement neither
+    for (auto const kind : {StarterRules::Kind::Kill, StarterRules::Kind::Ask})
+        for (bool const whispered : {false, true})
+        {
+            fixture();
+            bool const chatter = kind == StarterRules::Kind::Kill;
+            StarterRules::Entry entry;
+            entry.Seq = whispered ? 9002 : 9001;
+            entry.Bot = 44;
+            entry.StarterKind = kind;
+            entry.Where = whispered ? StarterRules::Scope::Whisper : StarterRules::Scope::Party;
+            entry.AtMs = StarterNowMs();
+            StarterMgr::Listening = {players[2].GetGUID()};
+            StarterMgr::Queue = {entry};
+            std::string const key = BridgeWakeScopeKey(&players[2], SRC_PARTY_LOCAL);
+            if (!chatter)  // A remark of the same bot that never got its line
+                g_starterReader.Said().Opened(key, 44, {}, StarterNowMs());
+            OllamaChat_BridgeStarters();
+            uint64_t const openedMs = StarterNowMs();
+            deliver();
+            Check(routeCalls == 1 && (chatter && !whispered ? routed() : g_queue.empty()),
+                  "chain: a remark may be answered, an announcement or a whisper not");
+            Check(g_starterReader.Said().Count(key, openedMs + OllamaStarters::CHATTER_WINDOW_MS + 1) == chatter,
+                  "chain: a remark's place counts from when it was said");
+        }
+
+    // The answers between bots spend the starters' minute
+    fixture();
+    std::string const key = BridgeWakeScopeKey(&players[2], SRC_SAY_LOCAL);
+    heard(SRC_SAY_LOCAL, line);
+    deliver();
+    answer();
+    uint64_t const openedMs = StarterNowMs();
+    Check(g_starterReader.Said().Count(key, openedMs) == 1, "chain: an answer takes a place");
+    deliver();
+    Check(g_starterReader.Said().Count(key, openedMs + OllamaStarters::CHATTER_WINDOW_MS + 1) == 1,
+          "chain: from when it was said");
+    fixture();
+    for (uint32_t bot = 1; bot <= OllamaStarters::CHATTER_PER_MINUTE; ++bot)
+        g_starterReader.Said().Opened(key, bot, {}, StarterNowMs());
+    heard(SRC_SAY_LOCAL, line);
+    deliver();
+    Check(routeCalls == 1 && g_queue.empty(), "chain: a spent minute asks nobody");
+
+    fixture();
+    players[2].group = nullptr;
+    Check(!PersonHears(33, &players[0], SRC_PARTY_LOCAL) && PersonHears(33, &players[0], SRC_SAY_LOCAL),
+          "chain: a party's lines are heard in the party");
+    StarterMgr::Listening.clear();
+    StarterMgr::Queue.clear();
+    g_starterReader = {};
     AdapterFixture();
 }
 
@@ -2812,6 +3086,7 @@ int main()
         RouteTests();
         HeardTests();
         StarterRouteTests();
+        ChainTests();
         OpenLineTests();
         PlaceLineTests();
         g_queue.clear();

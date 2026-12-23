@@ -67,6 +67,34 @@ enum class Stop
     Closed    // the turn could not be opened
 };
 
+// The log's word
+inline char const* Word(Stop stop)
+{
+    switch (stop)
+    {
+        case Stop::Unheard:
+            return "unheard";
+        case Stop::Person:
+            return "person";
+        case Stop::Depth:
+            return "depth";
+        case Stop::Budget:
+            return "budget";
+        case Stop::Stale:
+            return "stale";
+        case Stop::Taken:
+            return "taken";
+        case Stop::Itself:
+            return "itself";
+        case Stop::Twice:
+            return "twice";
+        case Stop::Closed:
+            return "closed";
+        default:
+            return "none";
+    }
+}
+
 // What the rule needs of the scope
 struct Scope
 {

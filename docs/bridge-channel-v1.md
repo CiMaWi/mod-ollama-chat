@@ -35,6 +35,10 @@ where it was said ("It was said in guild chat."). Its `route` has the scope `cha
 What several bots noticed at once and would say aloud (LC28b) is a `route` of the kind `starter` with the scope
 `nearby`: `text` is the cause, `controllerGuid`, `speakerGuid` and `speakerName` are the player who would hear it.
 
+A bot's line that went out in say, yell or party (LC29c) is a `route` of the kind `bot_line` with the scope `nearby` or
+`party`: `text` is the line, `speakerGuid` and `speakerName` are the bot that said it, `controllerGuid` the player who
+hears it. The bot it names gets a `generation` with `input.speakerBot` and `speechOnly`.
+
 | Type | Additional exact fields | Owner/direction |
 | --- | --- | --- |
 | query | controllerGuid, botGuid, query:"observable_group" or "catalogue", or query:"bot_state" with topic (route: and place) | Authenticated native to game |

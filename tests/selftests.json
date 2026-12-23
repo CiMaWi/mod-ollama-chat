@@ -70,6 +70,7 @@
                 "tests/doubles",
                 "src",
                 "../mod-playerbots/src/Bot",
+                "{playerbots}/src/Bot/Debug",
                 "{core}/deps/fmt/include",
                 "deps"
             ],

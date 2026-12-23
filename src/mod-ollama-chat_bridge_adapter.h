@@ -6,6 +6,7 @@
 
 #include "ChatCommandLine.h"
 #include "mod-ollama-chat_bridge.h"
+#include "mod-ollama-chat_bridge_chains.h"
 #include "mod-ollama-chat_handler.h"
 
 class Player;
@@ -64,9 +65,9 @@ bool BridgeSubmit(Player* bot, Player* speaker, ChatChannelSourceLocal source, s
                   std::string const& routeReason = {}, OllamaBridge::ChannelPlace const& place = {});
 
 // World thread, LC29c: another bot's line to a bot, which the hearer (a human) hears in say, yell or their party: a
-// turn of speech only, unaddressed, with the speaking bot as the partner. How often is the caller's to ask first
-// (OllamaChains::Talk, bridge_chains.h).
+// turn of speech only, unaddressed, with the speaking bot as the partner. chain: the lines up to that one, whose scope
+// key is the turn's. How often is the caller's to ask first (OllamaChains::Talk, bridge_chains.h).
 bool BridgeBotLine(Player* bot, Player* speaker, Player* hearer, ChatChannelSourceLocal source, std::string const& text,
-                   std::string const& scopeKey);
+                   OllamaChains::Chain const& chain);
 
 #endif  // MOD_OLLAMA_CHAT_BRIDGE_ADAPTER_H

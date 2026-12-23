@@ -150,6 +150,39 @@ bool PlayerBotChatHandler::OnPlayerCanUseChat(Player* player, uint32_t type, uin
     return true;
 }
 
+static bool IsBot(Player* player)
+{
+    PlayerbotAI* ai = player && player->IsInWorld() ? PlayerbotsMgr::instance().GetPlayerbotAI(player) : nullptr;
+    return ai && ai->IsBotAI();
+}
+
+std::vector<Player*> BotsWhoHear(Player* speaker, ChatChannelSourceLocal source)
+{
+    std::vector<Player*> bots;
+    if (source == SRC_PARTY_LOCAL)
+    {
+        Group* group = speaker->GetGroup();
+        if (!group || group->isRaidGroup())
+            return bots;
+
+        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            if (ref->GetSource() != speaker && IsBot(ref->GetSource()))
+                bots.push_back(ref->GetSource());
+        return bots;
+    }
+
+    float const distance = source == SRC_SAY_LOCAL ? g_SayDistance : g_YellDistance;
+    std::list<Player*> around;
+    Acore::AnyPlayerInObjectRangeCheck check(speaker, distance, false);
+    Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(speaker, around, check);
+    Cell::VisitObjects(speaker, searcher, distance);
+    // The other faction hears gibberish on its client.
+    for (Player* bot : around)
+        if (bot != speaker && IsBot(bot) && !Roleplay_IsLanguageBarrier(speaker, bot))
+            bots.push_back(bot);
+    return bots;
+}
+
 void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32_t lang, std::string& msg,
                                        ChatChannelSourceLocal sourceLocal, Channel* channel, Player* receiver)
 {
@@ -222,36 +255,10 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     // Who could hear it: a whisper's receiver, the party's bots, else the bots around. BridgeHeard keeps those of the
     // guild or channel for a line said there.
     std::vector<Player*> bots;
-    auto const hears = [&bots, player](Player* bot)
-    {
-        PlayerbotAI* ai =
-            bot && bot != player && bot->IsInWorld() ? PlayerbotsMgr::instance().GetPlayerbotAI(bot) : nullptr;
-        if (ai && ai->IsBotAI())
-            bots.push_back(bot);
-    };
-    if (sourceLocal == SRC_WHISPER_LOCAL)
-        hears(receiver);
-    else if (sourceLocal == SRC_PARTY_LOCAL)
-    {
-        Group* group = player->GetGroup();
-        if (!group || group->isRaidGroup())
-            return;
-
-        for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
-            hears(ref->GetSource());
-    }
-    else
-    {
-        float const distance = sourceLocal == SRC_SAY_LOCAL ? g_SayDistance : g_YellDistance;
-        std::list<Player*> around;
-        Acore::AnyPlayerInObjectRangeCheck check(player, distance, false);
-        Acore::PlayerListSearcher<Acore::AnyPlayerInObjectRangeCheck> searcher(player, around, check);
-        Cell::VisitObjects(player, searcher, distance);
-        // The other faction hears gibberish on its client.
-        for (Player* bot : around)
-            if (!Roleplay_IsLanguageBarrier(player, bot))
-                hears(bot);
-    }
+    if (sourceLocal != SRC_WHISPER_LOCAL)
+        bots = BotsWhoHear(player, sourceLocal);
+    else if (receiver != player && IsBot(receiver))
+        bots.push_back(receiver);
 
     BridgeHeard(player, sourceLocal, lang, msg, bots, place);
 }

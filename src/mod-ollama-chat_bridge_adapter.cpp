@@ -29,6 +29,7 @@
 #include "RecordWords.h"
 #include "SharedDefines.h"
 #include "StarterMgr.h"
+#include "mod-ollama-chat_bridge_chains.h"
 #include "mod-ollama-chat_bridge_starters.h"
 #include "mod-ollama-chat_ceiling.h"
 #include "mod-ollama-chat_config.h"
@@ -667,16 +668,16 @@ OllamaRouter::Listener ReadCandidate(Player* bot, Player* speaker)
 }
 
 // LC25b: fills in the candidate as the router sees it; false when it could not answer the speaker here
-// (BridgeCapture).
+// (BridgeCapture). hearerGuid: the person who hears it, when the speaker is a bot.
 bool ReadListener(Player* bot, Player* speaker, ChatChannelSourceLocal source, OllamaBridge::ChannelPlace const& place,
-                  OllamaRouter::Listener& listener)
+                  OllamaRouter::Listener& listener, uint64_t hearerGuid = 0)
 {
     using namespace OllamaBridge;
     uint64_t const speakerGuid = speaker->GetGUID().GetRawValue();
     DispatchSource const origin = OriginOf(source);
     BindingCapture view;
     char const* why = nullptr;
-    if (!BridgeCapture(listener.guid, speakerGuid, origin, view, &why, 0, false, place))
+    if (!BridgeCapture(listener.guid, speakerGuid, origin, view, &why, hearerGuid, false, place))
     {
         LogDrop(bot, origin, why);
         return false;
@@ -699,15 +700,36 @@ bool ReadListener(Player* bot, Player* speaker, ChatChannelSourceLocal source, O
     return true;
 }
 
-// A human's line (text), a wake (text and wake), a starter's cause turn (cause, GR21) or another bot's line (text and
-// hearer, LC29c) on the conversation's binding; the last two are not addressed and speech only. A human's line
-// outside whisper and party that is not addressed needs the router's reason. opened: the turn's scope when it was
+// Those of the candidates who could answer the line, as many as the router takes. A crowd is not read whole: whom the
+// line names comes first, then the closest.
+std::vector<OllamaRouter::Listener> ReadListeners(Player* speaker, ChatChannelSourceLocal source,
+                                                  std::string const& text,
+                                                  std::vector<OllamaRouter::Listener> candidates,
+                                                  OllamaBridge::ChannelPlace const& place = {}, uint64_t hearerGuid = 0)
+{
+    OllamaRouter::Rank(text, candidates);
+    std::vector<OllamaRouter::Listener> listeners;
+    for (OllamaRouter::Listener& candidate : candidates)
+    {
+        if (listeners.size() == OllamaRouter::MaxListeners)
+            break;
+
+        Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(candidate.guid));
+        if (bot && ReadListener(bot, speaker, source, place, candidate, hearerGuid))
+            listeners.push_back(std::move(candidate));
+    }
+    return listeners;
+}
+
+// A human's line (text), a wake (text and wake), a starter's cause turn (cause, GR21) or another bot's line (text,
+// hearer and chain, LC29c) on the conversation's binding; the last two are not addressed and speech only. A human's
+// line outside whisper and party that is not addressed needs the router's reason. opened: the turn's scope when it was
 // submitted.
 bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std::string const& text,
                 std::string const& cause, bool addressed, std::string const& scopeKey, OllamaBridge::Watch const* wake,
                 OllamaBridge::WorldScope* opened, Refused* refused = nullptr, bool announcement = false,
                 Player* hearer = nullptr, std::string const& routeReason = {},
-                OllamaBridge::ChannelPlace const& place = {})
+                OllamaBridge::ChannelPlace const& place = {}, OllamaChains::Chain const* chain = nullptr)
 {
     using namespace OllamaBridge;
     uint64_t const hearerGuid = hearer ? hearer->GetGUID().GetRawValue() : 0;
@@ -806,6 +828,9 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     request.source = source;
     request.scopeKey = scopeKey;
     request.directAddress = addressed;
+    request.announcement = announcement;
+    if (chain)
+        request.chain = *chain;
     WorldScope const scope = it->view.guard.scope;
     // GR28a: after every refusal above, so a place is taken only for a request about to be submitted.
     if (!g_lineCeiling.Take(now.steadyMs, g_GlobalMessagesPerMinute))
@@ -823,6 +848,7 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
 
 // GR21, world thread only: each listener's mark, and the scopes of the cause turns not yet answered.
 OllamaStarters::Reader g_starterReader;
+OllamaChains::Talk g_talk{g_starterReader.Said()};  // LC29c: bots answering each other; one budget with the starters.
 std::vector<OllamaBridge::WorldScope> g_causeTurns;
 // LC28b: the scopes of persons' lines not yet answered, by the module's conversation scope key
 std::vector<std::pair<std::string, OllamaBridge::WorldScope>> g_personLines;
@@ -890,6 +916,95 @@ bool PersonWaits(std::string const& key)
 {
     return g_routedLines.Has(key) || std::any_of(g_personLines.begin(), g_personLines.end(),
                                                  [&key](auto const& line) { return line.first == key; });
+}
+
+bool WaitsNow(std::string const& key)
+{
+    ForgetAnsweredLines(OllamaBridge::Now());
+    return PersonWaits(key);
+}
+
+// LC29c: where bots answer each other. A whisper is private; guild and channel lines have no hearer to check
+bool BotsTalkIn(ChatChannelSourceLocal source)
+{
+    return source == SRC_SAY_LOCAL || source == SRC_YELL_LOCAL || source == SRC_PARTY_LOCAL;
+}
+
+// LC29c: whether the person hears what this bot says there now
+bool PersonHears(uint64_t hearerGuid, Player* bot, ChatChannelSourceLocal source)
+{
+    Player* hearer = ObjectAccessor::FindConnectedPlayer(ObjectGuid(hearerGuid));
+    if (!bot || !bot->IsInWorld() || !BridgeHuman(hearer))
+        return false;
+
+    if (source == SRC_PARTY_LOCAL)
+        return bot->GetGroup() && hearer->GetGroup() == bot->GetGroup();
+
+    return BridgeVisible(bot, hearer, source == SRC_YELL_LOCAL ? g_YellDistance : g_SayDistance);
+}
+
+// The lab cases and the watchlist read this line. bot: whose line went unanswered, or who was not to answer
+void LogChainStop(OllamaChains::Stop stop, Player* bot)
+{
+    LOG_INFO("module.ollamachat", "Bridge chain stopped: {} ({})", OllamaChains::Word(stop),
+             bot ? bot->GetName() : std::string("a bot gone"));
+}
+
+// LC29c: asks the router whether a bot answers the chain's last line, which the speaker just said (text). Also with one
+// other bot about: an answer is owed to a person only
+void AskWhoAnswers(OllamaChains::Chain chain, Player* speaker, uint64_t hearerGuid, ChatChannelSourceLocal source,
+                   std::string const& text)
+{
+    using OllamaChains::Stop;
+    if (Stop const stop = g_talk.Route(chain, PersonHears(hearerGuid, speaker, source), WaitsNow(chain.scope),
+                                       g_MaxChainDepth, StarterNowMs());
+        stop != Stop::None)
+    {
+        LogChainStop(stop, speaker);
+        return;
+    }
+
+    std::vector<OllamaRouter::Listener> candidates;
+    for (Player* bot : BotsWhoHear(speaker, source))
+        candidates.push_back(ReadCandidate(bot, speaker));
+
+    OllamaRouter::Ask ask;
+    ask.listeners = ReadListeners(speaker, source, text, std::move(candidates), {}, hearerGuid);
+    if (ask.listeners.empty())
+        return;
+
+    if (g_lineCeiling.Full(OllamaBridge::Now().steadyMs, g_GlobalMessagesPerMinute))
+    {
+        Governor_NoteRateBlocked();
+        return;
+    }
+
+    uint64_t const speakerGuid = speaker->GetGUID().GetRawValue();
+    ask.where = source == SRC_PARTY_LOCAL ? OllamaRouter::Where::Party : OllamaRouter::Where::Nearby;
+    ask.kind = OllamaRouter::EventKind::BotLine;
+    ask.controllerGuid = hearerGuid;
+    ask.speakerGuid = speakerGuid;
+    ask.speakerName = speaker->GetName();
+    ask.text = text;
+    auto const done =
+        [chain = std::move(chain), speakerGuid, hearerGuid, source, text](std::vector<OllamaRouter::Pick> const& picks)
+    {
+        if (picks.empty())
+            return;
+
+        uint64_t const botGuid = picks.front().guid;
+        Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(botGuid));
+        auto const open = [&]
+        {
+            return BridgeBotLine(bot, ObjectAccessor::FindConnectedPlayer(ObjectGuid(speakerGuid)),
+                                 ObjectAccessor::FindConnectedPlayer(ObjectGuid(hearerGuid)), source, text, chain);
+        };
+        Stop const stop = g_talk.Answer(chain, static_cast<uint32_t>(botGuid), PersonHears(hearerGuid, bot, source),
+                                        WaitsNow(chain.scope), g_MaxChainDepth, StarterNowMs(), open);
+        if (stop != Stop::None)
+            LogChainStop(stop, bot);
+    };
+    OllamaDispatch_Route(std::move(ask), done);
 }
 
 OllamaStarters::Opening OpenStarter(Player* listener, OllamaStarters::Turn const& turn)
@@ -1004,6 +1119,9 @@ void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t langua
 {
     using OllamaBridge::DispatchSource;
     using OllamaRouter::Where;
+    // Also when no bot can answer: what bots were saying to each other there ends.
+    std::string const scopeKey = BridgeWakeScopeKey(speaker, source, place);
+    g_talk.Person(scopeKey, StarterNowMs());
     DispatchSource const origin = OriginOf(source);
     bool const isFar = origin == DispatchSource::Guild || origin == DispatchSource::Channel;
     Where const where = source == SRC_WHISPER_LOCAL ? Where::Whisper
@@ -1027,20 +1145,7 @@ void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t langua
         if (Hears(bot, speaker, origin, language, place))
             candidates.push_back(ReadCandidate(bot, speaker));
 
-    // A crowd is not read whole: the closest who can answer, as many as the router takes.
-    OllamaRouter::Rank(text, candidates);
-    std::vector<OllamaRouter::Listener> listeners;
-    for (OllamaRouter::Listener& candidate : candidates)
-    {
-        if (listeners.size() == OllamaRouter::MaxListeners)
-            break;
-
-        Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(candidate.guid));
-        if (bot && ReadListener(bot, speaker, source, place, candidate))
-            listeners.push_back(std::move(candidate));
-    }
-
-    std::string const scopeKey = BridgeWakeScopeKey(speaker, source, place);
+    std::vector<OllamaRouter::Listener> listeners = ReadListeners(speaker, source, text, std::move(candidates), place);
     OllamaRouter::Choice const choice = OllamaRouter::Choose(where, text, listeners);
     if (choice.direct)
     {
@@ -1085,17 +1190,61 @@ void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t langua
 }
 
 bool BridgeBotLine(Player* bot, Player* speaker, Player* hearer, ChatChannelSourceLocal source, std::string const& text,
-                   std::string const& scopeKey)
+                   OllamaChains::Chain const& chain)
 {
     if (!bot || !speaker || !hearer)
         return false;
 
     Refused refused = Refused::No;
-    bool const submitted = BridgeOpen(bot, speaker, source, text, std::string(), false, scopeKey, nullptr, nullptr,
-                                      &refused, false, hearer);
+    bool const submitted = BridgeOpen(bot, speaker, source, text, std::string(), false, chain.scope, nullptr, nullptr,
+                                      &refused, false, hearer, {}, {}, &chain);
     if (refused == Refused::Ceiling)
         Governor_NoteRateBlocked();
     return submitted;
+}
+
+bool OllamaChat_BridgeMaySay(OllamaChatRequest const& request)
+{
+    using OllamaChains::Stop;
+    if (!request.chain)
+        return true;
+
+    Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(request.botGuid));
+    Stop const stop = g_talk.Say(*request.chain, static_cast<uint32_t>(request.botGuid),
+                                 PersonHears(request.bridgeGuard.hearerGuid, bot, request.source),
+                                 WaitsNow(request.chain->scope), g_MaxChainDepth, StarterNowMs());
+    if (stop == Stop::None)
+        return true;
+
+    LogChainStop(stop, bot);
+    return false;
+}
+
+void OllamaChat_BridgeWentOut(OllamaChatRequest const& request, std::string const& said)
+{
+    uint32_t const bot = static_cast<uint32_t>(request.botGuid);
+    uint64_t const nowMs = StarterNowMs();
+    OllamaChains::Chain chain;
+    if (request.chain)
+    {
+        chain = *request.chain;
+        g_talk.Said(chain, bot, nowMs);
+    }
+    else
+    {
+        // Everywhere, also where no bot answers: a starter's place in the budget counts from here
+        bool const chatter = !request.bridgeTicket.request.input.cause.empty() && !request.announcement;
+        chain = g_talk.Began(request.scopeKey, bot, chatter, nowMs);
+    }
+
+    // An announcement asks or tells the person, so no bot answers it
+    Player* speaker = ObjectAccessor::FindConnectedPlayer(ObjectGuid(request.botGuid));
+    if (!speaker || request.announcement || !BotsTalkIn(request.source))
+        return;
+
+    OllamaBridge::DispatchGuard const& guard = request.bridgeGuard;
+    AskWhoAnswers(std::move(chain), speaker, guard.hearerGuid ? guard.hearerGuid : guard.speakerGuid, request.source,
+                  said);
 }
 
 std::size_t OllamaChat_BridgeLinesLastMinute() { return g_lineCeiling.LastMinute(OllamaBridge::Now().steadyMs); }

@@ -423,35 +423,37 @@ bool PrepareBridge(Completion& c)
     }
 
     // The chat line of a consumed bridge generation. Every exit returns to DeliverBridge, which holds the claim.
-    void DeliverBridgeLine(Completion const& c, OllamaWorldSnapshot const& world)
+    // Returns the generated text that went out; empty for none and for the outage line.
+    std::string DeliverBridgeLine(Completion const& c, OllamaWorldSnapshot const& world)
     {
         if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Silent)
         {
             // DS.14: the act was the answer: no line; counted and remembered as wordless.
             ++g_bridgeSilent;
             OllamaChat_BridgeRemember(c.request.bridgeTicket, {});
-            return;
+            return {};
         }
         // Fail closed for every text source (PrepareBridge strips generated text): a line that playerbots would parse
         // as a command is never sent, so no bot commands another bot or itself.
         std::string commandLine;
         if (PlayerbotBridge::ExtractChatCommand(c.text, commandLine) ||
             PlayerbotBridge::ExtractChatCommand(c.secondText, commandLine))
-            return;
+            return {};
         Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(c.request.botGuid));
         if (!bot || !bot->IsInWorld())
-            return;
+            return {};
         PlayerbotAI* botAI = PlayerbotsMgr::instance().GetPlayerbotAI(bot);
-        if (!botAI || !BridgeCurrent(c))
-            return;
+        if (!botAI || !BridgeCurrent(c) || !OllamaChat_BridgeMaySay(c.request))
+            return {};
         // LC10: a reply in two messages is still one reply: the one-exchange memory sees what the bot said, both parts
         // joined by a space.
         std::string said = c.secondText.empty() ? c.text : c.text + ' ' + c.secondText;
         Channel* channel = nullptr;
         if (!BridgeCurrent(c) || !RouteMessage(bot, botAI, c, c.text, world, channel))
-            return;
+            return {};
+        bool const generated = c.bridgeOutcome == OllamaBridge::WorldOutcome::Success;
         if (!BridgeCurrent(c))
-            return;
+            return generated ? c.text : std::string();
         if (!c.secondText.empty())
         {
             // Only after the first message went out on a route that is still current; once (DeliverBridge's claim).
@@ -461,21 +463,28 @@ bool PrepareBridge(Completion& c)
                 said = c.text;
         }
         ++g_totalDelivered;
-        if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Success && BridgeCurrent(c))
+        if (generated && BridgeCurrent(c))
             OllamaChat_BridgeRemember(c.request.bridgeTicket, said);
+        return generated ? said : std::string();
     }
 
     void DeliverBridge(Completion const& c, OllamaWorldSnapshot const& world)
     {
         if (!BridgeCurrent(c) || !g_bridgeWorld.Consume(c.request.bridgeTicket, OllamaBridge::Now()))
             return;
-        // Keep policy authorization live through every effect, then dispose the one-shot claim on every exit.
-        struct TerminalRelease
+        std::string said;
         {
-            OllamaBridge::WorldTicket const& ticket;
-            ~TerminalRelease() { g_bridgeWorld.Cancel(ticket); }
-        } release{c.request.bridgeTicket};
-        DeliverBridgeLine(c, world);
+            // Keep policy authorization live through every effect, then dispose the one-shot claim on every exit.
+            struct TerminalRelease
+            {
+                OllamaBridge::WorldTicket const& ticket;
+                ~TerminalRelease() { g_bridgeWorld.Cancel(ticket); }
+            } release{c.request.bridgeTicket};
+            said = DeliverBridgeLine(c, world);
+        }
+        // After the release: until then the person's line it answers still waits.
+        if (!said.empty())
+            OllamaChat_BridgeWentOut(c.request, said);
     }
 }
 

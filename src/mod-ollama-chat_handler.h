@@ -4,6 +4,7 @@
 #include "ScriptMgr.h"
 #include <string>
 #include <cstdint>
+#include <vector>
 
 class Channel;
 class Player;
@@ -24,6 +25,10 @@ enum ChatChannelSourceLocal
 extern const char* ChatChannelSourceLocalStr[];
 
 ChatChannelSourceLocal GetChannelSourceLocal(uint32_t type);
+
+// World thread: the bots a party, say or yell line of this speaker (a player or a bot) reaches, without the speaker.
+// For a guild or channel line those within yell range. None for a raid.
+std::vector<Player*> BotsWhoHear(Player* speaker, ChatChannelSourceLocal source);
 
 class PlayerBotChatHandler : public PlayerScript
 {

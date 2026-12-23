@@ -2,12 +2,14 @@
 #define MOD_OLLAMA_CHAT_DISPATCH_H
 
 #include "mod-ollama-chat_handler.h"
+#include "mod-ollama-chat_bridge_chains.h"
 #include "mod-ollama-chat_bridge_world.h"
 #include "mod-ollama-chat_bridge_query.h"
 #include "mod-ollama-chat_api.h"
 
 #include "ObjectGuid.h"
 #include <functional>
+#include <optional>
 #include <string>
 #include <cstdint>
 #include <vector>
@@ -74,6 +76,11 @@ struct OllamaChatRequest
     // Direct address skips the pacing cooldowns and repetition suppression.
     bool directAddress = false;
 
+    // LC29c: the lines before this one, when it answers another bot.
+    std::optional<OllamaChains::Chain> chain;
+    // A starter that asks the person something or tells them what comes next (OllamaStarters::Announces).
+    bool announcement = false;
+
     // Resolved on the world thread before submission so the worker never has
     // to touch a Player to know these.
     std::string botName;
@@ -106,6 +113,10 @@ OllamaBridge::CommandExecutor& OllamaChat_BridgeCommandExecutor();
 void OllamaChat_BridgeRefresh();
 void OllamaChat_BridgeReset();
 void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::string const& reply);
+// LC29c, world thread, at delivery: whether an answer to another bot may still be said (true for any other line); and
+// what follows a generated line that went out, once its claim is released: another bot may be asked for an answer.
+bool OllamaChat_BridgeMaySay(OllamaChatRequest const& request);
+void OllamaChat_BridgeWentOut(OllamaChatRequest const& request, std::string const& said);
 // J6e-c, world thread (post-map-join scan): opens the wake generation of a fired watch through BridgeSubmit on a fresh
 // capture with the stored bot, partner and source; false when none opened (capture failed, context changed, refused).
 bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch);

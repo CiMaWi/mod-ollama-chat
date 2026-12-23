@@ -97,6 +97,12 @@ suggestion, ask or answer that cannot be said now waits up to 30 s; the other ki
 per cause, at most three a minute in one scope, and never while a person's line there waits for its answer. A cause
 said aloud gathers for a second the bots that share it: two or more are one question to the router (LC28b), which names
 at most one, and none or a failure is silence; a lone bot speaks without a question.
+
+A bot's line that went out in say, yell or party (a reply, a starter that is no announcement, an answer to a bot) goes
+to the router too, which may name one other bot to answer it (LC29c, `mod-ollama-chat_bridge_chains.h`): speech only, at
+most `OllamaChat.BotConversation.MaxChainDepth` lines in a row, only while the player hears it, within the starters'
+three lines a minute, and never after the player spoke. The log tells why one ended: `Bridge chain stopped: <why> (bot)`.
+
 With `OllamaChat.Enable = 0`, no bridge selected or nobody online nothing is read.
 Cause turns need the bridge's API engine (the subscription engine refuses them).
 

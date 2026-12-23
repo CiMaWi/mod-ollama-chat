@@ -249,6 +249,8 @@ bool g_DisableForParty = false;
 bool g_DisableForGuild = false;
 float g_SayDistance = 25.0f;
 float g_YellDistance = 100.0f;
+uint8_t g_MaxChainDepth = 2;
+std::vector<Player*> BotsWhoHear(Player*, ChatChannelSourceLocal) { return {}; }
 const char* ChatChannelSourceLocalStr[] = {"Undefined", "Say", "Party", "Raid", "Guild", "Officer", "Yell", "Whisper"};
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return {}; }
