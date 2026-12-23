@@ -289,6 +289,7 @@ OllamaBridge::CommandExecutor& OllamaChat_BridgeCommandExecutor()
 // --- doubles of playerbots' readers: the state, facts and traits are fixed; topics are not part of these checks --
 namespace PlayerbotBridge
 {
+uint64_t FollowedBy(Player*) { return 22; }
 bool ReadBotState(ObjectGuid const&, ObjectGuid const&, BotStateFacts& facts)
 {
     facts.healthPct = 90.0f;
