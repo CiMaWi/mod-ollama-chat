@@ -887,14 +887,15 @@ void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::str
 {
     if (!ticket.request.input.wakeCondition.empty())
         return;  // J6e-c: a wake is no exchange with the speaker; the earlier exchange stays remembered.
-    OllamaBridge::DispatchGuard guard;
-    if (!OllamaDispatch_BridgeWorld().Current(ticket, OllamaBridge::Now()) ||
-        !OllamaChat_BridgeObserve(ticket, guard) ||
-        (guard.source != OllamaBridge::DispatchSource::Whisper && guard.source != OllamaBridge::DispatchSource::Party))
+    if (!OllamaDispatch_BridgeWorld().Current(ticket, OllamaBridge::Now()))
         return;
     for (auto& binding : g_bridgeBindings)
         if (binding.generation == ticket.generation && binding.view.guard.scope == ticket.scope)
         {
+            // The delivery's due capture has just refreshed this binding (CN4b): no capture of its own.
+            auto const source = binding.view.guard.source;
+            if (source != OllamaBridge::DispatchSource::Whisper && source != OllamaBridge::DispatchSource::Party)
+                return;
             // Only successfully delivered Bridge exchanges, never legacy/condensed/private-history imports.
             // At most one exchange; if two maximum-size messages exceed 8 KiB, retain the human statement alone.
             binding.memory = ticket.request.input.cause.empty()

@@ -230,7 +230,6 @@ uint32_t g_TypingSimulationMaxDelay = 1000;
 uint32_t g_MaxQueueDepth = 64;
 uint32_t g_GlobalMessagesPerMinute = 40;
 uint32_t g_DispatchWorkerThreads = 1;
-uint32_t g_MaxReplyLength = 240;
 bool g_Enable = true;
 bool g_EnableWhisperReplies = true;
 uint32_t g_StarterTurns = 2;
@@ -243,7 +242,7 @@ const char* ChatChannelSourceLocalStr[] = {"Undefined", "Say", "Party", "Raid", 
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return {}; }
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const&, OllamaBridge::Request const&) { return {}; }
-bool OllamaIsBotPlayer(Player* player) { return !player->human; }
+bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }

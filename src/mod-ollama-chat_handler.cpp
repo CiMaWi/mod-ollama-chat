@@ -35,11 +35,9 @@
 #include "mod-ollama-chat_bridge_adapter.h"
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_config.h"
-#include "mod-ollama-chat-utilities.h"
 #include "mod-ollama-chat_dispatch.h"
 #include "mod-ollama-chat_governor.h"
 #include "mod-ollama-chat_response.h"
-#include "mod-ollama-chat_expression.h"
 #include "mod-ollama-chat_roleplay.h"
 #include "mod-ollama-chat_world.h"
 #include "mod-ollama-chat_random.h"
@@ -98,10 +96,8 @@ static size_t OllamaFindBotNameMention(const std::string& msg, const std::string
 
 // Is this line aimed at this bot in particular, rather than said to the room?
 //
-// Direct address skips the pacing cooldowns in the governor. Those exist to
-// stop ambient chatter running hot; applied to a conversation they make a bot
-// answer once and then ignore the next several things said to it, which reads
-// as broken rather than as rate limiting.
+// Direct address decides the reply chance (DirectAddressReplyChance) and
+// whether the line is one the bot is expected to answer.
 //
 // Four things count:
 //   * a whisper -- the bot is the only recipient
@@ -112,7 +108,7 @@ static size_t OllamaFindBotNameMention(const std::string& msg, const std::string
 //     every single message, which is the same bug one step later.
 //   * party/raid chat from a person, in a small group the bot belongs to --
 //     a five-person party is a conversation, not a crowd. Above
-//     DirectAddressGroupSize members it is a crowd again and pacing returns.
+//     DirectAddressGroupSize members it is a crowd again.
 static bool OllamaIsDirectAddress(Player* bot, Player* speaker, ChatChannelSourceLocal source,
                                   const std::string& msg, bool senderIsBot,
                                   const std::string& scopeKey)
@@ -368,13 +364,12 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
     bool const bridgeHumanLine = !senderIsBot;
 
     // --- conversation governor -------------------------------------------
-    // One key per conversation space so cooldowns, rate limits and repetition
-    // history are tracked per channel rather than globally.
+    // One key per conversation space, so the audience rule asks about this
+    // channel rather than the server.
     //
-    // Party and raid chat keys on the group, not the zone. Keying it on the
-    // zone made two unrelated parties standing in Elwynn share one cooldown,
-    // one rate limit and one repetition history -- and made a party reset all
-    // three every time it walked over a zone border.
+    // Party and raid chat keys on the group, not the zone: two unrelated
+    // parties standing in Elwynn are two conversations, and a party that walks
+    // over a zone border is still the same one.
     uint32_t scopeGroupOrZone = player->GetZoneId();
     if (sourceLocal == SRC_PARTY_LOCAL || sourceLocal == SRC_RAID_LOCAL)
     {
@@ -1051,11 +1046,6 @@ void OllamaChatMaintenance::OnPlayerLogout(Player* player)
     if (!player)
         return;
 
-    // These maps used to grow for the lifetime of the process, and the event
-    // cooldown one was keyed on a raw Player* that could be recycled by a
-    // different character at the same address.
-    const ObjectGuid guid = player->GetGUID();
-
-    Governor_OnPlayerLogout(guid);
-    OllamaDispatch_BridgeWatchLogout(guid.GetRawValue());  // J6e-c: its watches (as bot or partner) end now.
+    // J6e-c: its watches (as bot or partner) end now.
+    OllamaDispatch_BridgeWatchLogout(player->GetGUID().GetRawValue());
 }
