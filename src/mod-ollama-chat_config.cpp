@@ -12,21 +12,6 @@ float      g_SayDistance       = 30.0f;
 float      g_YellDistance      = 100.0f;
 
 // --------------------------------------------
-// Bot/Player Chatter Probability & Limits
-// --------------------------------------------
-// Per-channel-type reply chances
-uint32_t   g_PlayerReplyChance_Say     = 90;
-uint32_t   g_BotReplyChance_Say        = 10;
-uint32_t   g_PlayerReplyChance_Channel = 50;
-uint32_t   g_BotReplyChance_Channel    = 5;
-uint32_t   g_PlayerReplyChance_Party   = 90;
-uint32_t   g_BotReplyChance_Party      = 10;
-uint32_t   g_PlayerReplyChance_Guild   = 70;
-uint32_t   g_BotReplyChance_Guild      = 5;
-
-uint32_t   g_MaxBotsToPick     = 2;
-
-// --------------------------------------------
 // Bridge link
 // --------------------------------------------
 OllamaBridge::Settings g_OllamaBridgeSettings;
@@ -46,11 +31,7 @@ uint32_t g_MaxQueueDepth          = 64;
 // --------------------------------------------
 // Conversation governor
 // --------------------------------------------
-bool     g_RequireRecentHuman            = true;
-uint32_t g_HumanWindowSeconds            = 120;
-uint32_t g_DirectAddressGroupSize        = 5;
-uint32_t g_ConversationWindowSeconds     = 180;
-uint32_t g_DirectAddressReplyChance      = 95;
+uint8_t  g_MaxChainDepth                 = 2;
 uint32_t g_GlobalMessagesPerMinute       = 40;
 
 // --------------------------------------------
@@ -62,7 +43,6 @@ bool        g_RoleplayCrossFactionGibberish = true;
 // --------------------------------------------
 // Channel Disable Settings
 // --------------------------------------------
-bool g_DisableForCustomChannels = false;
 bool g_DisableForSayYell = false;
 bool g_DisableForGuild = false;
 bool g_DisableForParty = false;
@@ -80,18 +60,6 @@ void LoadOllamaChatConfig()
 {
     g_SayDistance                     = sConfigMgr->GetOption<float>("OllamaChat.SayDistance", 30.0f);
     g_YellDistance                    = sConfigMgr->GetOption<float>("OllamaChat.YellDistance", 100.0f);
-    
-    // Load per-channel-type reply chances
-    g_PlayerReplyChance_Say           = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Say", 90);
-    g_BotReplyChance_Say              = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance.Say", 10);
-    g_PlayerReplyChance_Channel       = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Channel", 50);
-    g_BotReplyChance_Channel          = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance.Channel", 5);
-    g_PlayerReplyChance_Party         = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Party", 90);
-    g_BotReplyChance_Party            = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance.Party", 10);
-    g_PlayerReplyChance_Guild         = sConfigMgr->GetOption<uint32_t>("OllamaChat.PlayerReplyChance.Guild", 70);
-    g_BotReplyChance_Guild            = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotReplyChance.Guild", 5);
-    
-    g_MaxBotsToPick                   = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxBotsToPick", 2);
 
     g_OllamaBridgeSettings.instance = sConfigMgr->GetOption<std::string>("OllamaChat.Bridge.Instance", "");
     g_OllamaBridgeSettings.provider = "claude";  // The wire's provider field: the one bridge there is.
@@ -109,11 +77,7 @@ void LoadOllamaChatConfig()
     g_MaxQueueDepth                   = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxQueueDepth", 64);
 
     // --- Conversation governor -------------------------------------------
-    g_RequireRecentHuman              = sConfigMgr->GetOption<bool>("OllamaChat.BotConversation.RequireRecentHuman", true);
-    g_HumanWindowSeconds              = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.HumanWindowSeconds", 120);
-    g_DirectAddressGroupSize          = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.DirectAddressGroupSize", 5);
-    g_ConversationWindowSeconds       = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.ConversationWindowSeconds", 180);
-    g_DirectAddressReplyChance        = sConfigMgr->GetOption<uint32_t>("OllamaChat.DirectAddressReplyChance", 95);
+    g_MaxChainDepth                   = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.MaxChainDepth", 2));
     g_GlobalMessagesPerMinute         = sConfigMgr->GetOption<uint32_t>("OllamaChat.RateLimit.GlobalPerMinute", 40);
 
     // --- Roleplay --------------------------------------------------------
@@ -141,7 +105,6 @@ void LoadOllamaChatConfig()
                  "Endpoint, Token): idle, no listener, no workers, nothing is generated.");
 
     // Channel disable settings
-    g_DisableForCustomChannels = sConfigMgr->GetOption<bool>("OllamaChat.DisableForCustomChannels", false);
     g_DisableForSayYell = sConfigMgr->GetOption<bool>("OllamaChat.DisableForSayYell", false);
     g_DisableForGuild = sConfigMgr->GetOption<bool>("OllamaChat.DisableForGuild", false);
     g_DisableForParty = sConfigMgr->GetOption<bool>("OllamaChat.DisableForParty", false);

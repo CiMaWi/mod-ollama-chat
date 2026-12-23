@@ -27,6 +27,17 @@ OllamaEndpointSettings OllamaConfig_Snapshot()
     return g_settings;
 }
 
+static OllamaHttpResult PostBridge(OllamaBridge::Settings const& link, std::string const& body, int64_t remainingMs)
+{
+    return OllamaHttp_PostBridge(link.endpoint, body, OllamaBridge::Headers(link), remainingMs);
+}
+
+OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const& settings,
+                                           OllamaBridge::RouteRequest const& request)
+{
+    return OllamaBridge::Route(settings.bridge, request, OllamaBridge::Now, PostBridge);
+}
+
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const& settings, OllamaBridge::Request const& request)
 {
     OllamaApiResult result;
@@ -35,10 +46,7 @@ OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const& settings, Ollama
         result.error = "bridge_invalid_configuration";
         return result;
     }
-    auto bridge = OllamaBridge::Generate(
-        settings.bridge, request, OllamaBridge::Now,
-        [](OllamaBridge::Settings const& link, std::string const& body, int64_t remainingMs)
-        { return OllamaHttp_PostBridge(link.endpoint, body, OllamaBridge::Headers(link), remainingMs); });
+    auto bridge = OllamaBridge::Generate(settings.bridge, request, OllamaBridge::Now, PostBridge);
     result.ok = bridge.ok;
     result.text = std::move(bridge.text);
     result.error = std::move(bridge.error);

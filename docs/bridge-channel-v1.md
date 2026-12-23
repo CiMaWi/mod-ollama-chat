@@ -28,12 +28,23 @@ strings; zero cannot identify an actual game unit. Times are integral millisecon
 Expiry is at equality on either wall or captured monotonic clock. Maximum captured remaining lifetime is 120000 ms;
 work replies must preserve the original wall deadline exactly. Wall-clock rollback cannot extend monotonic expiry.
 
+A line in guild chat or in the General, Trade or LocalDefense channel (LC27) has the generation's channel `direct`, as a
+whisper, a say and a yell have, with a context of its own per speaker and channel, and one more observation that says
+where it was said ("It was said in guild chat."). Its `route` has the scope `channel`.
+
+What several bots noticed at once and would say aloud (LC28b) is a `route` of the kind `starter` with the scope
+`nearby`: `text` is the cause, `controllerGuid`, `speakerGuid` and `speakerName` are the player who would hear it.
+
+A bot's line that went out in say, yell or party (LC29c) is a `route` of the kind `bot_line` with the scope `nearby` or
+`party`: `text` is the line, `speakerGuid` and `speakerName` are the bot that said it, `controllerGuid` the player who
+hears it. The bot it names gets a `generation` with `input.speakerBot` and `speechOnly`.
+
 | Type | Additional exact fields | Owner/direction |
 | --- | --- | --- |
-| query | controllerGuid, botGuid, query:"observable_group" or "catalogue", or query:"bot_state" with topic (route: and place) | Authenticated native to game |
+| query | controllerGuid, botGuid, query:"observable_group" or "catalogue", or query:"bot_state" with topic (route: and place), or query:"past_event" with eventId | Authenticated native to game |
 | command | commandId, issuerGuid, botGuid, steps (LC3b; LCB2: the only form) | Authenticated native to game; staged typed proposal |
 | failure | code: unavailable/timeout/invalid_input/cancelled | Game-created by FinishFailure (a query the game cannot answer, a route the game cancels); never inbound |
-| query.result | units; a catalogue query: catalogue | Game-created by FinishQuery, FinishCatalogue |
+| query.result | units; a bot_state query: topic, entries; a catalogue query: catalogue; a past_event query: event | Game-created by FinishQuery, FinishTopic, FinishCatalogue, FinishPastEvent |
 | command.result | commandId, outcome: applied/rejected/failed; a stepped command: steps | Game-created by FinishCommand |
 
 Generation encoding remains the existing J4 builder; `OpenGeneration` registers its exact game-owned id/scope/deadline
@@ -50,7 +61,7 @@ syntax is built. A staged proposal reserves its effect id before any possible la
 `Receive` is NEVER an execution grant. Playerbots' gate re-resolves GUIDs and names, actual current controller/group,
 target observation/eligibility, map/phase/pathability, and the world thread rate and activation/deadline, at the
 actual execution seam. Proposed text
-must not enter order parsing. Acts: attack_own_target, mark, flee and position are one-time moves;
+must not enter order parsing. Acts: attack, mark, flee and position are one-time moves;
 follow, stay, formation and focus_healing are lasting actions the bot takes itself (LC.36): one holds
 until the bot changes or reverts it, or playerbots' own group and master resets end it, exactly as the matching
 playerbots command would. The module keeps no record of them, restores nothing and holds no step back; a later
@@ -62,16 +73,28 @@ places) share one entry shape: row, name, value and extra, and text when the gam
 LCB1e: the row word is the game's (playerbots' `BotStateItem::word`, its words in `BridgeTexts.h`), forwarded as
 it comes: any word of 1..64 characters `[a-z_]` passes, an entry without such a word is dropped, and the
 bridge decides what each word shows. A topic's result holds at most its catalogue row's limit of entries (the
-`limit` of the catalogue answer) within the 8 KB bound; the module keeps no word or limit table of its own.
+`limit` of the catalogue answer) within the 16 KB bound; the module keeps no word or limit table of its own.
+Quest entries are title, status (active, complete, failed, given_up), done and needed; a given_up entry (LC32b,
+at most three, after the log) may add reason (no_time, nothing_found, no_ender, too_hard).
 The record topics (LC7: history, lately, known) add text, one in-world sentence of 1..200 bytes
-(`ChannelMaxTopicText`, cut on a character boundary); an entry without one is dropped.
+(`ChannelMaxTopicText`, cut on a character boundary); an entry without one is dropped. A history entry of a permanent
+event also carries `event` (its record event id) with either `colour` (its line, at most 160 bytes) or
+`coloured: false` (LC20c).
+A `past_event` query (LC20c) names one such event by its `eventId` (1..4294967295). Its `event` holds eventId, kind,
+text (at most 200 bytes), daysAgo and participants: the asking bot first, then the other bots that took part, each with
+guid, name, traits (`[]` without any) and `colour` when it has a line. At most 64, and those that no longer fit
+the 32768-byte response are dropped from the end. The bot has no permanent row of that id: `unavailable`.
+A generation's `input.facts.circle` (LC20f) is `{id, kind, shared, members}`: whom the bot knew before it set out;
+`members` are the others, each `{guid, name, race, class, gender}` with a decimal-string guid (`[]`: they are gone). No
+key for a bot without a circle. It replaces `facts.relatives`. Bounds: bridge/game/README.md *Facts and traits*.
 Retirement selects no new epoch until the old work has drained.
 
 LC3: the acts and the topic words are playerbots' (its catalogue rows and `TopicRows`).
 The game adapter hands them to the channel once, on the world thread at startup (`OllamaDispatch_Start` calls
 `OllamaChat_BridgeInstallAbilities`), as a plain-data `AbilityIndex`: the catalogue rows and the hash. The module
 keeps no word list of its own; a step's act is its row's code, playerbots' `Intent` value (LCB2).
-A new topic still needs its `StateTopic` value and entry shape here (playerbots' `.agents/docs/ai-engine.md`).
+A new topic needs no value here: it is playerbots' `BotStateTopic`, and one from `Needs` on is answered in the lines
+form (playerbots' `.agents/docs/ai-engine.md`).
 The install is fail-closed. An index whose row names, act codes or topic codes repeat, or whose names are not words,
 installs
 nothing, and the module then takes no command and no bot_state query; the log says `Bridge ability catalogue
@@ -81,8 +104,9 @@ the log says `Bridge ability catalogue not sent` (error). Otherwise the log says
 N rows, hash H, B bytes.` (info). A `catalogue` query carries observable_group's exact keys and is route-bound
 like every query. Its result is the envelope plus `catalogue`: `hash` (FNV-1a 64 of playerbots' `CatalogueText`
 as 16 lowercase hex digits, compared as a string, never recomputed), `version` (the catalogue format, 1),
-`abilities` (what this module takes beyond the old wire, `["catalogue", "names", "steps"]` today; not hashed), `maxSteps` and
-`rows`. Each row has kind (act or topic), name, sentence, params (name, kind, sentence, choices), refusals (word,
+`abilities` (what this module takes beyond the old wire, `["catalogue", "names", "steps", "facts", "past", "route", "past_read"]`
+today; not hashed), `maxSteps` and `rows`. Each row has kind (act or topic), name, sentence, params (name, kind,
+sentence, choices), refusals (word,
 sentence), effect (`none` for every row since LC.36), done, state, event and limit. The answer is built once at install and stays under 24 KB of
 the 32768-byte response limit (selftested; 15187 bytes for the 29 rows of LC3); a later step pages it when the
 rows outgrow that. Without an installed index the query fails `unavailable`; a module older than LC3 answers it
@@ -96,7 +120,7 @@ LC3b, the stepped command (abilities `names` and `steps`): a `command` with `ste
 meet_at) or, for `position`, the spot `"x,y,z,map"` (three finite decimal numbers and a map id, nothing else); a
 `choice` parameter as one of the row's choice words (an icon by its word, `star` .. `skull`, not 0-7: one
 catalogue-driven rule). Names and places are 1..64 bytes without control characters. A
-topic, a word without an act row (regroup, pull, assign_role, dungeon_clear), a missing or an extra key
+topic, a word without an act row (such as regroup, assign_role, dungeon_clear), a missing or an extra key
 are `invalid_input`. The issuer, bot and group are the scope's for every step. The order takes one command id,
 one rate slot and one authorization: the module builds one playerbots order per step and calls the span
 `Execute` once; playerbots' gate resolves each name among what the bot perceives or knows, checks visibility,

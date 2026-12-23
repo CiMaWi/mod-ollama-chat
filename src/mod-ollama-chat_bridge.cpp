@@ -15,19 +15,26 @@
 #include <utility>
 #include <variant>
 
+#include "PastRules.h"
 #include "mod-ollama-chat_bridge_json.h"
 
 namespace OllamaBridge
 {
 namespace
 {
+constexpr std::size_t MaxNameBytes = 128;
+constexpr std::size_t MaxRouteTraits = 2;
+
 bool ValidContext(Context const& input)
 {
     if (!input.speakerGuid || input.channel.empty() || input.channel.size() > 128 ||
         input.text.empty() == input.cause.empty() || input.text.size() > MaxTextBytes ||
         input.cause.size() > MaxTextBytes || (!input.cause.empty() && !input.wakeCondition.empty()) ||
-        input.memory.size() > 8192 || input.groupScope.size() > 128 ||
-        input.observations.size() > 32 || input.party.size() > 40)
+        input.speakerBot.size() > 128 ||
+        (!input.speakerBot.empty() && (!input.cause.empty() || !input.wakeCondition.empty() || !input.speechOnly)) ||
+        (!input.routeReason.empty() && (!OllamaRouter::IsReason(input.routeReason) || !input.wakeCondition.empty())) ||
+        input.memory.size() > 8192 || input.groupScope.size() > 128 || input.observations.size() > 32 ||
+        input.party.size() > 40)
         return false;
 
     for (auto const& observation : input.observations)
@@ -50,6 +57,41 @@ bool ValidRequest(Settings const& settings, Request const& request, Clock now)
     return ValidSettings(settings) && ValidIdentifier(request.epoch) && ValidIdentifier(request.requestId) &&
            request.controllerGuid && request.botGuid && ValidContext(request.input) &&
            RemainingMs(request.deadline, now) > 0;
+}
+
+bool ValidRoute(Settings const& settings, RouteRequest const& request, Clock now)
+{
+    OllamaRouter::Ask const& ask = request.ask;
+    return ValidSettings(settings) && ValidIdentifier(request.epoch) && ValidIdentifier(request.requestId) &&
+           RemainingMs(request.deadline, now) > 0 && ask.controllerGuid && ask.speakerGuid &&
+           ask.where != OllamaRouter::Where::Whisper && UsableText(ask.speakerName, MaxNameBytes) &&
+           UsableText(ask.text, MaxTextBytes) && !ask.listeners.empty() &&
+           ask.listeners.size() <= OllamaRouter::MaxListeners &&
+           std::all_of(ask.listeners.begin(), ask.listeners.end(),
+                       [](OllamaRouter::Listener const& listener)
+                       {
+                           return listener.guid && UsableText(listener.name, MaxNameBytes) &&
+                                  UsableText(listener.people, MaxFactBytes) &&
+                                  UsableText(listener.calling, MaxFactBytes);
+                       });
+}
+
+// The eight fields every answer has, those of the request's identity as the request sent them.
+bool Answers(nlohmann::json const& parsed, Settings const& settings, std::string const& epoch,
+             std::string const& requestId, Deadline deadline)
+{
+    return parsed.is_object() && parsed.size() == 8u && parsed.contains("version") &&
+           parsed["version"].is_number_integer() && parsed["version"] == 1 &&
+           MatchesString(parsed, "instance", settings.instance) &&
+           MatchesString(parsed, "provider", settings.provider) && MatchesString(parsed, "epoch", epoch) &&
+           MatchesString(parsed, "requestId", requestId) && parsed.contains("deadlineUnixMs") &&
+           parsed["deadlineUnixMs"].is_number_integer() && parsed["deadlineUnixMs"] == deadline.unixMs;
+}
+
+bool TerminalFailure(nlohmann::json const& parsed)
+{
+    return MatchesString(parsed, "code", "unavailable") || MatchesString(parsed, "code", "timeout") ||
+           MatchesString(parsed, "code", "invalid_input") || MatchesString(parsed, "code", "cancelled");
 }
 
 // A text under its key, left out when WireText gives none.
@@ -129,7 +171,7 @@ constexpr std::size_t MaxFactMakes = 8;
 constexpr std::size_t MaxFactMakeItems = 4;
 constexpr std::size_t MaxFactServants = 8;
 constexpr std::size_t MaxFactStanding = 6;
-constexpr std::size_t MaxFactRelatives = 8;
+constexpr std::size_t MaxFactCircleOthers = 2;
 constexpr std::size_t MaxFactVisits = 24;
 
 // LC18e `facts.visits`: where the bot has been, newest first: {name, kind, land, ago}; an entry missing its name or
@@ -179,6 +221,37 @@ void PutMakesList(nlohmann::json& json, std::vector<PlayerbotBridge::BotMake> co
         json["makes"] = std::move(list);
 }
 
+// LC20f `facts.circle` (the bridge's contract, LC21b): {id, kind, shared, members}. A member without all its texts is
+// left out; the circle stays, its members possibly empty.
+void PutCircle(nlohmann::json& json, std::optional<PlayerbotBridge::BotCircle> const& circle)
+{
+    if (!circle || !circle->id)
+        return;
+    auto kind = WireText(circle->kind, MaxFactWordBytes);
+    if (!kind)
+        return;
+    nlohmann::json members = nlohmann::json::array();
+    for (PlayerbotBridge::BotCircleMember const& member : circle->members)
+    {
+        if (members.size() == MaxFactCircleOthers)
+            break;
+        auto name = WireText(member.name, MaxFactBytes);
+        auto race = WireText(member.race, MaxFactBytes);
+        auto className = WireText(member.className, MaxFactBytes);
+        if (!member.guid || !name || !race || !className || (member.gender != "male" && member.gender != "female"))
+            continue;
+        members.push_back({{"guid", std::to_string(member.guid)},
+                           {"name", std::move(*name)},
+                           {"race", std::move(*race)},
+                           {"class", std::move(*className)},
+                           {"gender", member.gender}});
+    }
+    json["circle"] = {{"id", circle->id},
+                      {"kind", std::move(*kind)},
+                      {"shared", std::min<std::size_t>(circle->shared, PastRules::MAX_SHARED_TOLD)},
+                      {"members", std::move(members)}};
+}
+
 // LC10 `input.facts`: who the bot is (the fact rule), how it fights, its crafts, standing and kin. False when who
 // or the phrase does not survive the bounds; the module then leaves the whole object out.
 bool FactsJson(BotWho const& bot, PlayerbotBridge::BotFacts const& facts, nlohmann::json& json)
@@ -202,7 +275,8 @@ bool FactsJson(BotWho const& bot, PlayerbotBridge::BotFacts const& facts, nlohma
     PutTextList(json, "servants", facts.servants, MaxFactServants, MaxFactBytes);
     PutPairList(json, "standing", facts.standing, MaxFactStanding, "faction", "word");
     PutFact(json, "guild", facts.guild);
-    PutTextList(json, "relatives", facts.relatives, MaxFactRelatives, MaxFactBytes);
+    PutCircle(json, facts.circle);
+    PutTextList(json, "before", facts.before, PastRules::MAX_STATEMENTS, PastRules::MAX_STATEMENT_BYTES);
     PutVisitList(json, facts.visits);
     return true;
 }
@@ -552,8 +626,16 @@ bool Build(Settings const& settings, Request const& request, Clock now, std::str
             envelope["input"].erase("speakerGuid");
             envelope["input"]["cause"] = input.cause;
         }
+        // LC29c: another bot's line
+        if (!input.speakerBot.empty())
+        {
+            envelope["input"].erase("speakerGuid");
+            envelope["input"]["speakerBot"] = {{"guid", std::to_string(input.speakerGuid)}, {"name", input.speakerBot}};
+        }
         if (input.speechOnly)
             envelope["input"]["speechOnly"] = true;
+        if (!input.routeReason.empty())
+            envelope["input"]["routeReason"] = input.routeReason;
         std::string encoded = envelope.dump();
         if (encoded.size() > MaxRequestBytes)
             return false;
@@ -580,18 +662,12 @@ Result Parse(Settings const& settings, Request const& request, std::string const
     try
     {
         auto const parsed = StrictParse(body);
-        if (!parsed.is_object() || parsed.size() != 8u || !parsed.contains("version") ||
-            !parsed["version"].is_number_integer() || parsed["version"] != 1 ||
-            !MatchesString(parsed, "instance", settings.instance) ||
-            !MatchesString(parsed, "provider", settings.provider) || !MatchesString(parsed, "epoch", request.epoch) ||
-            !MatchesString(parsed, "requestId", request.requestId) || !parsed.contains("deadlineUnixMs") ||
-            !parsed["deadlineUnixMs"].is_number_integer() || parsed["deadlineUnixMs"] != request.deadline.unixMs)
+        if (!Answers(parsed, settings, request.epoch, request.requestId, request.deadline))
             return result;
 
         if (MatchesString(parsed, "type", "failure"))
         {
-            if (MatchesString(parsed, "code", "unavailable") || MatchesString(parsed, "code", "timeout") ||
-                MatchesString(parsed, "code", "invalid_input") || MatchesString(parsed, "code", "cancelled"))
+            if (TerminalFailure(parsed))
                 result.error = "bridge_terminal_failure";
             return result;
         }
@@ -649,6 +725,122 @@ Result Generate(Settings const& settings, Request const& request, ReadClock cons
     catch (std::exception const&)
     {
         result.error = "bridge_unavailable";
+    }
+    return result;
+}
+
+bool BuildRoute(Settings const& settings, RouteRequest const& request, Clock now, std::string& body)
+{
+    static constexpr char const* scopes[] = {"", "party", "nearby", "channel"};  // By Where; no route for a whisper.
+    static constexpr char const* kinds[] = {"line", "starter", "bot_line"};
+    body.clear();
+    if (!ValidRoute(settings, request, now))
+        return false;
+    try
+    {
+        OllamaRouter::Ask const& ask = request.ask;
+        nlohmann::json listeners = nlohmann::json::array();
+        for (OllamaRouter::Listener const& listener : ask.listeners)
+        {
+            nlohmann::json traits = nlohmann::json::array();
+            for (std::string const& trait : listener.traits)
+                if (traits.size() < MaxRouteTraits && UsableText(trait, MaxFactBytes))
+                    traits.push_back(trait);
+            listeners.push_back({{"name", listener.name},
+                                 {"people", listener.people},
+                                 {"calling", listener.calling},
+                                 {"traits", std::move(traits)},
+                                 {"busy", listener.isBusy},
+                                 {"near", listener.isNear}});
+        }
+        auto envelope = Envelope(settings.instance, settings.provider, request.epoch, request.requestId,
+                                 request.deadline.unixMs, "route");
+        envelope["controllerGuid"] = std::to_string(ask.controllerGuid);
+        envelope["input"] = {{"scope", scopes[static_cast<std::size_t>(ask.where)]},
+                             {"event",
+                              {{"kind", kinds[static_cast<std::size_t>(ask.kind)]},
+                               {"speakerGuid", std::to_string(ask.speakerGuid)},
+                               {"speakerName", ask.speakerName},
+                               {"text", ask.text}}},
+                             {"listeners", std::move(listeners)}};
+        std::string encoded = envelope.dump();
+        if (encoded.size() > MaxRequestBytes)
+            return false;
+        body = std::move(encoded);
+        return true;
+    }
+    catch (std::exception const&)
+    {
+        return false;
+    }
+}
+
+RouteResult ParseRoute(Settings const& settings, RouteRequest const& request, std::string const& body, Clock now)
+{
+    RouteResult result;
+    result.error = "bridge_invalid_response";
+    if (!ValidRoute(settings, request, now))
+    {
+        result.error = "bridge_expired_or_invalid_request";
+        return result;
+    }
+    if (body.empty() || body.size() > MaxResponseBytes)
+        return result;
+    try
+    {
+        auto const parsed = StrictParse(body);
+        if (!Answers(parsed, settings, request.epoch, request.requestId, request.deadline))
+            return result;
+        if (MatchesString(parsed, "type", "failure"))
+        {
+            if (TerminalFailure(parsed))
+                result.error = "bridge_terminal_failure";
+            return result;
+        }
+        if (!MatchesString(parsed, "type", "route.result") || !parsed.contains("react") || !parsed["react"].is_array())
+            return result;
+        std::vector<std::pair<std::string, std::string>> react;
+        for (auto const& entry : parsed["react"])
+        {
+            if (!Exact(entry, {"name", "reason"}))
+                return result;
+            react.emplace_back(String(entry["name"]), String(entry["reason"]));
+        }
+        if (auto picks = OllamaRouter::Apply(react, request.ask.listeners))
+        {
+            result.ok = true;
+            result.picks = std::move(*picks);
+            result.error.clear();
+        }
+    }
+    catch (std::exception const&)
+    {
+        // The fixed reason stands, as in Parse.
+    }
+    return result;
+}
+
+RouteResult Route(Settings const& settings, RouteRequest const& request, ReadClock const& readClock,
+                  Transport const& transport)
+{
+    RouteResult result;
+    std::string body;
+    Clock const now = readClock();
+    if (!BuildRoute(settings, request, now, body))
+    {
+        result.error = "bridge_expired_or_invalid_request";
+        return result;
+    }
+    result.error = "bridge_unavailable";
+    try
+    {
+        auto const http = transport(settings, body, RemainingMs(request.deadline, now));
+        if (http.ok() && http.error.empty())
+            return ParseRoute(settings, request, http.body, readClock());
+    }
+    catch (std::exception const&)
+    {
+        // The fixed reason stands, as in Generate.
     }
     return result;
 }

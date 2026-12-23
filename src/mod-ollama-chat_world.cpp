@@ -34,23 +34,6 @@ void OllamaWorldSnapshot::Build()
     }
 }
 
-bool OllamaWorldSnapshot::RealPlayerWithin(Player* who, float distance) const
-{
-    if (!who || distance <= 0.0f || !who->IsInWorld())
-        return false;
-
-    for (Player* player : realPlayers)
-    {
-        if (player == who)
-            continue;
-        if (player->GetMapId() != who->GetMapId())
-            continue;
-        if (who->GetDistance(player) <= distance)
-            return true;
-    }
-    return false;
-}
-
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel* channel) const
 {
     if (!channel)

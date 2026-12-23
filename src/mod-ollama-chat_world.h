@@ -51,9 +51,6 @@ struct OllamaWorldSnapshot
         return guildId != 0 && guildsWithRealPlayer.count(guildId) != 0;
     }
 
-    // True when a real player is within `distance` of `who`, on the same map.
-    bool RealPlayerWithin(Player* who, float distance) const;
-
     // The actual audience tests. Nothing may be sent to the LLM for a
     // destination unless one of these says a human would see it -- an answer
     // nobody reads still costs a full generation.

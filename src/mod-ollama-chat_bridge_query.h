@@ -24,10 +24,17 @@ public:
     virtual bool ResolveVisible(WorldTicket const& ticket, uint64_t guid, VisibleUnit& unit) = 0;
     // J5f-b: one bot_state topic of the ticket's own bot, raw (FinishTopic filters and bounds it); false when the
     // bot cannot be read. Never another unit's state. WT18b: place is the route topic's place ("" for the others).
-    virtual bool ReadTopic(WorldTicket const& /*ticket*/, StateTopic /*topic*/, std::string const& /*place*/,
-                           std::vector<StateEntry>& entries)
+    virtual bool ReadTopic(WorldTicket const& /*ticket*/, PlayerbotBridge::BotStateTopic /*topic*/,
+                           std::string const& /*place*/, std::vector<StateEntry>& entries)
     {
         entries.clear();
+        return false;
+    }
+    // LC20c: one permanent event of the ticket's own bot with the bots that took part; false when it has none of that
+    // id or cannot be read.
+    virtual bool ReadPast(WorldTicket const& /*ticket*/, uint32_t /*eventId*/, PlayerbotBridge::PastEvent& event)
+    {
+        event = {};
         return false;
     }
     // J6e-c: what a watch needs of botGuid (ready, combat, activity code); false when the bot cannot be read or is not
@@ -52,13 +59,6 @@ public:
 private:
     QueryWorldSource& _source;
 };
-
-// J5g: OllamaChat.DisableRepliesInCombat spares a local model in combat. A bridge reply to a human's line is exempt
-// (DS.14: a fighting bot answers, often by acting alone); all other chatter keeps the check.
-inline bool CombatSkipsReply(bool disableInCombat, bool bridgeHumanLine, bool inCombat)
-{
-    return disableInCombat && !bridgeHumanLine && inCombat;
-}
 }  // namespace OllamaBridge
 
 #endif

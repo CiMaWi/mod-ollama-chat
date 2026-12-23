@@ -49,8 +49,17 @@ enum class DispatchSource : uint8_t
     Whisper,
     Say,
     Yell,
-    Party
+    Party,
+    Guild,
+    Channel  // One of the built-in channels, DispatchGuard::place.
 };
+
+// A line said to nobody in particular: unless it is addressed, a bot needs a reason to answer it.
+constexpr bool IsOpenPlace(DispatchSource source)
+{
+    return source != DispatchSource::Unsupported && source != DispatchSource::Whisper &&
+           source != DispatchSource::Party;
+}
 
 // Trusted world adapter output, never decoded from model/native input. Audience is sorted and unique.
 // The adapter must resolve current humans, authority, exact group, map/phase and visibility/hearing afresh.
@@ -58,7 +67,9 @@ struct DispatchGuard
 {
     WorldScope scope;
     DispatchSource source = DispatchSource::Unsupported;
+    ChannelPlace place;
     uint64_t speakerGuid = 0;
+    uint64_t hearerGuid = 0;  // LC29c: the person who hears the bot when the speaker is another bot; else 0
     uint64_t groupGuid = 0;
     uint32_t mapId = 0;
     uint32_t instanceId = 0;
@@ -71,6 +82,8 @@ struct DispatchGuard
     bool nonRaid = false;
 };
 
+// LC24: only a party line needs its group unchanged. In a direct line the answer itself may change it (the bot joins
+// the speaker), and playerbots refuses an act whose captured group no longer matches.
 bool DispatchGuardCurrent(WorldTicket const& ticket, DispatchGuard const& captured, DispatchGuard const& current,
                           Clock now);
 
@@ -87,9 +100,10 @@ struct BindingCapture
 constexpr int64_t BindingHeartbeatMs = WorldLivenessMs;
 
 // LCB3c: a binding is its scope and audience. A fresh capture keeps the binding while the selected world, the bot,
-// the conversation (partner, channel, context id; for a party line its group) and the sorted audience are the same.
-// Everything else a capture carries (names, the group's other members and leader, map, phase, master) and the facts,
-// traits and state of a request are taken afresh and never end the binding, so a talk survives such changes.
+// the conversation (partner, channel, context id; for a party line its group, for a channel line its channel) and the
+// sorted audience are the same. Everything else a capture carries (names, the group's other members and leader, map,
+// phase, master) and the facts, traits and state of a request are taken afresh and never end the binding, so a talk
+// survives such changes.
 bool SameScopeAndAudience(BindingCapture const& bound, BindingCapture const& current);
 
 enum class TerminalAction : uint8_t
@@ -298,7 +312,8 @@ private:
                        EffectPhase const* phase, std::string& body);
     ChannelError Finish(ChannelEnvelope const& envelope, std::string const& commandId, ChannelOutcome outcome,
                         WorldScope const& scope, Clock now, std::string& body,
-                        CommandRefusal refusal = CommandRefusal::None, std::span<ChannelStep const> steps = {},
+                        CommandRefusal refusal = CommandRefusal::None,
+                        std::span<PlayerbotBridge::Order const> steps = {},
                         std::span<ChannelStepResult const> ran = {});
     // LCB6b: the one check after the executor.
     bool ReceiptCurrent(WorldTicket const& ticket) const;

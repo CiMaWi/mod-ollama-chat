@@ -2,13 +2,17 @@
 #define MOD_OLLAMA_CHAT_DISPATCH_H
 
 #include "mod-ollama-chat_handler.h"
+#include "mod-ollama-chat_bridge_chains.h"
 #include "mod-ollama-chat_bridge_world.h"
 #include "mod-ollama-chat_bridge_query.h"
 #include "mod-ollama-chat_api.h"
 
 #include "ObjectGuid.h"
+#include <functional>
+#include <optional>
 #include <string>
 #include <cstdint>
+#include <vector>
 
 class Player;
 class Channel;
@@ -43,6 +47,8 @@ class PostMapJoin;
 // membership stays exact, including custom (unnumbered) channels, from any
 // thread.
 bool OllamaIsOnChannel(Channel const* channel, ObjectGuid guid);
+// The channel of this full name on the player's side, null for none.
+Channel* OllamaResolveChannel(Player* player, std::string const& name);
 
 struct OllamaChatRequest
 {
@@ -71,6 +77,11 @@ struct OllamaChatRequest
     // silent.
     bool directAddress = false;
 
+    // LC29c: the lines before this one, when it answers another bot.
+    std::optional<OllamaChains::Chain> chain;
+    // A starter that asks the person something or tells them what comes next (OllamaStarters::Announces).
+    bool announcement = false;
+
     // Resolved on the world thread before submission so the worker never has
     // to touch a Player to know these.
     std::string botName;
@@ -83,6 +94,14 @@ using OllamaBridgeObserver = bool (*)(OllamaBridge::WorldTicket const&, OllamaBr
 void OllamaDispatch_SetBridgeObserver(OllamaBridgeObserver observer);
 bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldScope const& scope,
                                  OllamaBridge::Context input, OllamaBridge::DispatchGuard guard, int64_t lifetimeMs);
+
+// LC25b, world thread: asks the router who reacts to a line, a starter or a bot's line, off the world thread. done runs
+// once, in a later OllamaDispatch_Update and at most about OllamaRouter::BudgetMs later, with the bots to submit: the
+// router's, or on any failure the one the text names. It must capture owned values only and look its players up again.
+// False when no bridge is selected; a reload or shutdown drops the request. In both cases done never runs, and no
+// request could be submitted either.
+using OllamaRouteDone = std::function<void(std::vector<OllamaRouter::Pick> const&)>;
+bool OllamaDispatch_Route(OllamaRouter::Ask ask, OllamaRouteDone done);
 
 // World-thread game adapter and bounded, audience-scoped conversation memory. No legacy memory is imported.
 bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const& ticket, OllamaBridge::DispatchGuard& guard);
@@ -97,6 +116,10 @@ void OllamaChat_BridgeRefresh();
 void OllamaChat_BridgeReset();
 // Right after a reply was delivered, in the same call: the binding the due capture refreshed takes the exchange.
 void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::string const& reply);
+// LC29c, world thread, at delivery: whether an answer to another bot may still be said (true for any other line); and
+// what follows a generated line that went out, once its claim is released: another bot may be asked for an answer.
+bool OllamaChat_BridgeMaySay(OllamaChatRequest const& request);
+void OllamaChat_BridgeWentOut(OllamaChatRequest const& request, std::string const& said);
 // J6e-c, world thread (post-map-join scan): opens the wake generation of a fired watch through BridgeSubmit on a fresh
 // capture with the stored bot, partner and source; false when none opened (capture failed, context changed, refused).
 bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch);

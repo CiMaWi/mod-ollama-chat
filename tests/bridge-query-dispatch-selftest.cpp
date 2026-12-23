@@ -43,8 +43,14 @@ struct ObjectGuid
 };
 struct Group;
 struct Player;
+enum GuildRankRights : uint32_t
+{
+    GR_RIGHT_GCHATLISTEN = 1,
+    GR_RIGHT_GCHATSPEAK = 2
+};
 struct Guild
 {
+    bool HasRankRight(void const*, uint32_t) const { return true; }
 };
 struct Unit
 {
@@ -90,6 +96,10 @@ struct Player : Unit
     uint32_t GetZoneId() const { return 12; }
     bool InBattleground() const { return false; }
     bool InArena() const { return false; }
+    bool combat = false;
+    bool IsInCombat() const { return combat; }
+    bool HasSkill(uint32_t) const { return false; }
+    float GetDistance(Player* other) const { return other->distance; }
     Guild* GetGuild() const { return nullptr; }
     uint32_t GetGuildId() const { return 0; }
 };
@@ -133,7 +143,7 @@ struct Channel
 struct ChannelMgr
 {
     static ChannelMgr* forTeam(uint32_t) { return nullptr; }
-    Channel* GetChannel(std::string const&, Player*) { return nullptr; }
+    Channel* GetChannel(std::string const&, Player*, bool = true) { return nullptr; }
 };
 namespace
 {
@@ -238,10 +248,16 @@ bool g_DisableForParty = false;
 bool g_DisableForGuild = false;
 float g_SayDistance = 25.0f;
 float g_YellDistance = 100.0f;
+uint8_t g_MaxChainDepth = 2;
+std::vector<Player*> BotsWhoHear(Player*, ChatChannelSourceLocal) { return {}; }
 const char* ChatChannelSourceLocalStr[] = {"Undefined", "Say", "Party", "Raid", "Guild", "Officer", "Yell", "Whisper"};
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return {}; }
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const&, OllamaBridge::Request const&) { return {}; }
+OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, OllamaBridge::RouteRequest const&)
+{
+    return {};
+}
 bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
 void OllamaWorldSnapshot::Build() {}
@@ -283,6 +299,11 @@ bool ReadBotStateTopic(ObjectGuid const&, BotStateTopic, std::string const&, std
     items.clear();
     return false;
 }
+bool ReadPastEvent(ObjectGuid const&, uint32_t, PastEvent& event)
+{
+    event = {};
+    return false;
+}
 std::span<AbilityRow const> AbilityRows() { return {}; }
 std::vector<AbilityData> Catalogue() { return {}; }
 uint64_t CatalogueHash(std::vector<AbilityData> const&) { return 0; }
@@ -292,6 +313,7 @@ char const* CompletionWord(Completion) { return ""; }
 }  // namespace PlayerbotBridge
 
 using namespace OllamaBridge;
+using PlayerbotBridge::BotStateTopic;
 using Json = nlohmann::json;
 
 namespace

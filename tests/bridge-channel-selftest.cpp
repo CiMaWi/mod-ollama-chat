@@ -1,4 +1,5 @@
-// Offline checks of the actual production channel helper; no game authority or effect executor.
+// Offline checks of the actual production channel helper; no game authority or effect executor. With the argument
+// `wire` it prints the answers the hub's selftest-lc20c.mjs reads instead (WIRE lines).
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -11,6 +12,9 @@
 namespace
 {
 using namespace OllamaBridge;
+using PlayerbotBridge::BotStateTopic;
+using PlayerbotBridge::Order;
+using PlayerbotBridge::OrderField;
 using Json = nlohmann::json;
 unsigned checks = 0;
 Clock const now{100000, 200000};
@@ -265,7 +269,7 @@ void Schemas()
         good["steps"] = Json::array({{{"act", act}, {"params", params}}});
         Check(f.policy.Receive(good.dump(), f.scope, now, result, "work") == ChannelError::None,
               "the catalogue's acts decode into typed steps");
-        Check(std::get<ChannelCommand>(result.payload).steps.front().intent == intent, "the act's code preserved");
+        Check(std::get<ChannelCommand>(result.payload).steps.front().Operation == intent, "the act's code preserved");
     }
 }
 
@@ -454,17 +458,17 @@ Json StateQuery(Fixture const& f, std::string const& id, Json topic)
     return json;
 }
 
-Json Topic(Fixture& f, std::string const& id, StateTopic topic, std::vector<StateEntry> const& entries)
+Json Topic(Fixture& f, std::string const& id, BotStateTopic topic, std::vector<StateEntry> const& entries)
 {
     ChannelMessage message;
     auto wire = StateQuery(f, id, StateTopicName(topic));
-    if (topic == StateTopic::Route)
+    if (topic == BotStateTopic::Route)
         wire["place"] = "Goldshire";  // WT18b: route names its place.
     Check(f.policy.Receive(wire.dump(), f.scope, now, message, "work") == ChannelError::None,
           "bot_state query admitted");
     auto const& query = std::get<ChannelQuery>(message.payload);
     Check(query.kind == QueryKind::BotState && query.topic == topic &&
-              query.place == (topic == StateTopic::Route ? "Goldshire" : ""),
+              query.place == (topic == BotStateTopic::Route ? "Goldshire" : ""),
           "typed bot_state topic");
     std::string body;
     Check(f.policy.FinishTopic(message.envelope, f.scope, topic, entries, now, body) == ChannelError::None,
@@ -474,7 +478,7 @@ Json Topic(Fixture& f, std::string const& id, StateTopic topic, std::vector<Stat
     Check(json.size() == 9 && json.at("type") == "query.result" && json.at("topic") == StateTopicName(topic) &&
               json.at("entries").is_array() && !json.contains("units"),
           "topic result shape");
-    Check(json.at("entries").dump().size() <= ChannelMaxTopicBytes, "topic entries within 8 KB");
+    Check(json.at("entries").dump().size() <= ChannelMaxTopicBytes, "topic entries within 16 KB");
     return json.at("entries");
 }
 
@@ -487,7 +491,7 @@ bool Keys(Json const& entry, std::set<std::string> const& keys)
 }
 
 // LCB1e: a topic's limit is its installed catalogue row's.
-std::size_t RowLimit(StateTopic topic)
+std::size_t RowLimit(BotStateTopic topic)
 {
     for (auto const& row : Abilities().rows)
         if (row.topic && row.code == static_cast<uint8_t>(topic))
@@ -528,9 +532,9 @@ void Topics()
         Check(f.Receive(bad) == ChannelError::Invalid, "a route place is bounded text");
     }
     for (std::size_t t = 0; t < StateTopicCount; ++t)
-        if (static_cast<StateTopic>(t) != StateTopic::Route)
+        if (static_cast<BotStateTopic>(t) != BotStateTopic::Route)
         {
-            auto placed = StateQuery(f, "placed-" + std::to_string(t), StateTopicName(static_cast<StateTopic>(t)));
+            auto placed = StateQuery(f, "placed-" + std::to_string(t), StateTopicName(static_cast<BotStateTopic>(t)));
             placed["place"] = "Goldshire";
             Check(f.Receive(placed) == ChannelError::Invalid, "only route takes a place");
         }
@@ -556,7 +560,7 @@ void Topics()
     for (int i = 0; i < 50; ++i)
         items.push_back({"Item " + std::to_string(i), i < 19 ? "equipped" : "bag", i % 8, i == 0 ? 0 : 5000});
     items.insert(items.begin(), {{"Bad quality", "bag", 8, 1}, {"Bad kind", "bank", 1, 1}, {"", "bag", 1, 1}});
-    auto entries = Topic(f, "inv", StateTopic::Inventory, items);
+    auto entries = Topic(f, "inv", BotStateTopic::Inventory, items);
     Check(entries.size() == 40, "inventory at most 40 entries");
     Check(entries.at(0).at("name") == "Item 0" && Keys(entries.at(0), {"where", "name", "quality", "count"}),
           "inventory fixed keys, bad quality, kind and empty name dropped");
@@ -573,8 +577,8 @@ void Topics()
                           : i % 3 == 1 ? "failed"
                                        : "active",
                           i == 0 ? 99 : -4, i == 0 ? 8 : 20000});
-    entries = Topic(f, "quests", StateTopic::Quests, quests);
-    Check(entries.size() == RowLimit(StateTopic::Quests) && entries.size() == 40 &&
+    entries = Topic(f, "quests", BotStateTopic::Quests, quests);
+    Check(entries.size() == RowLimit(BotStateTopic::Quests) && entries.size() == 40 &&
               Keys(entries.at(0), {"title", "status", "done", "needed"}),
           "quests at most the row's limit with fixed keys");
     Check(entries.at(0).at("title") == "Quest 0" && entries.at(0).at("done") == 8 && entries.at(0).at("needed") == 8 &&
@@ -582,18 +586,30 @@ void Topics()
               entries.at(2).at("status") == "active" && entries.at(1).at("done") == 0 &&
               entries.at(1).at("needed") == 10000,
           "quest progress bounded");
+    {
+        std::vector<StateEntry> given{{"Gave up", "given_up", 0, 0, "no_time"},
+                                      {"Unclear", "given_up", 0, 0, "abandoned"},
+                                      {"Held", "active", 0, 1, "no_time"}};
+        auto const out = Topic(f, "quests-given", BotStateTopic::Quests, given);
+        Check(out.size() == 3 && out.at(0).at("status") == "given_up" && out.at(0).at("reason") == "no_time" &&
+                  Keys(out.at(0), {"title", "status", "done", "needed", "reason"}) &&
+                  Keys(out.at(1), {"title", "status", "done", "needed"}) &&
+                  Keys(out.at(2), {"title", "status", "done", "needed"}),
+              "a given-up quest with its reason word; no reason for another word or status");
+    }
 
     // Cooldowns: the row's limit of entries, only positive seconds, capped at a week.
     std::vector<StateEntry> cooldowns{{"Ready", "", 0, 0}};
     for (int i = 0; i < 50; ++i)
         cooldowns.push_back({"Spell " + std::to_string(i), "", i == 0 ? 100000000 : 60 - i, 0});
-    entries = Topic(f, "cooldowns", StateTopic::Cooldowns, cooldowns);
-    Check(entries.size() == RowLimit(StateTopic::Cooldowns) && entries.size() == 40 && Keys(entries.at(0), {"name", "seconds"}) && entries.at(0).at("name") == "Spell 0" &&
+    entries = Topic(f, "cooldowns", BotStateTopic::Cooldowns, cooldowns);
+    Check(entries.size() == RowLimit(BotStateTopic::Cooldowns) && entries.size() == 40 &&
+              Keys(entries.at(0), {"name", "seconds"}) && entries.at(0).at("name") == "Spell 0" &&
               entries.at(0).at("seconds") == 604800,
           "cooldowns at most the row's limit, ready spells dropped, seconds capped");
 
     // Strategies: whitelist, kinds, repeats dropped.
-    entries = Topic(f, "strategies", StateTopic::Strategies,
+    entries = Topic(f, "strategies", BotStateTopic::Strategies,
                     {{"tank", "combat"},
                      {"debug", "combat"},
                      {"follow", "non_combat"},
@@ -609,23 +625,23 @@ void Topics()
     std::vector<StateEntry> spells;
     for (int i = 0; i < 50; ++i)
         spells.push_back({"Spell " + std::to_string(i), "", i == 0 ? 150 : i == 1 ? -1 : 3, 0});
-    entries = Topic(f, "spells", StateTopic::Spells, spells);
+    entries = Topic(f, "spells", BotStateTopic::Spells, spells);
     Check(entries.size() == 40 && Keys(entries.at(0), {"name", "rank"}) && entries.at(0).at("rank") == 99 &&
               entries.at(1).at("rank") == 0 && entries.at(2).at("rank") == 3,
           "spells at most 40, rank bounded");
 
-    Check(std::string(StateTopicName(StateTopic::Plan)) == "plan" &&
-              std::string(StateTopicName(StateTopic::Options)) == "options" &&
-              std::string(StateTopicName(StateTopic::Route)) == "route" &&
-              std::string(StateTopicName(StateTopic::QuestPlan)) == "quest_plan" &&
-              std::string(StateTopicName(StateTopic::Bags)) == "bags" &&
-              std::string(StateTopicName(StateTopic::Places)) == "places",
+    Check(std::string(StateTopicName(BotStateTopic::Plan)) == "plan" &&
+              std::string(StateTopicName(BotStateTopic::Options)) == "options" &&
+              std::string(StateTopicName(BotStateTopic::Route)) == "route" &&
+              std::string(StateTopicName(BotStateTopic::QuestPlan)) == "quest_plan" &&
+              std::string(StateTopicName(BotStateTopic::Bags)) == "bags" &&
+              std::string(StateTopicName(BotStateTopic::Places)) == "places",
           "planner topic names");
-    Check(std::string(StateTopicName(StateTopic::History)) == "history" &&
-              std::string(StateTopicName(StateTopic::Lately)) == "lately" &&
-              std::string(StateTopicName(StateTopic::Known)) == "known",
+    Check(std::string(StateTopicName(BotStateTopic::History)) == "history" &&
+              std::string(StateTopicName(BotStateTopic::Lately)) == "lately" &&
+              std::string(StateTopicName(BotStateTopic::Known)) == "known",
           "LC7: record topic names");
-    entries = Topic(f, "plan", StateTopic::Plan,
+    entries = Topic(f, "plan", BotStateTopic::Plan,
                     {{"rpg_travel", "goal", 120, 600},
                      {"planner", "source", -5, 5000000000LL},
                      {"near quests", "reason", 0, 0},
@@ -647,7 +663,7 @@ void Topics()
           "plan rows: the game's row word whichever it is, name, value and extra bounded; no word, a word not of "
           "[a-z_] 1..64 and an empty name dropped; a bad sentence left out");
     // LCB1e: the rows past bags' old three (the mail, the kept items) reach the wire, each with the game's sentence.
-    entries = Topic(f, "bags", StateTopic::Bags,
+    entries = Topic(f, "bags", BotStateTopic::Bags,
                     {{"free", "free", 6, 16},
                      {"Linen Cloth", "sell", 3, 40},
                      {"mail", "mail_waiting", 1, 0, "Mail waits at the mailbox."},
@@ -657,9 +673,10 @@ void Topics()
               Keys(entries.at(2), {"row", "name", "text", "value", "extra"}) &&
               entries.at(3).at("row") == "kept_bank" && entries.at(3).at("text") == "Copper Ore, kept in the bank.",
           "bags: the mail and kept rows pass with their sentences; a row without one has none");
-    for (StateTopic const topic : {StateTopic::Plan, StateTopic::Options, StateTopic::Route, StateTopic::QuestPlan,
-                                   StateTopic::Bags, StateTopic::Places, StateTopic::History, StateTopic::Lately,
-                                   StateTopic::Known})
+    for (BotStateTopic const topic : {BotStateTopic::Plan, BotStateTopic::Options, BotStateTopic::Route,
+                                   BotStateTopic::QuestPlan, BotStateTopic::Bags, BotStateTopic::Places,
+                                   BotStateTopic::History, BotStateTopic::Lately,
+                                   BotStateTopic::Known})
     {
         std::vector<StateEntry> rows;
         for (int i = 0; i < 30; ++i)
@@ -671,7 +688,7 @@ void Topics()
     }
 
     // LC7: a record topic's entry carries its sentence in its own field, cut at its own cap; no sentence, no entry.
-    entries = Topic(f, "history", StateTopic::History,
+    entries = Topic(f, "history", BotStateTopic::History,
                     {{"kill", "event", 3, 0, "You slew Hogger, an elite creature, in Elwynn Forest."},
                      {"Westfall", "zone", 2, 0, "You have spent time in Westfall."},
                      {"kill", "deed", 1, 0, "A row word the module does not know."},
@@ -684,7 +701,28 @@ void Topics()
               entries.at(2).at("row") == "deed" && entries.at(3).at("text") == std::string(ChannelMaxTopicText, 's'),
           "history rows: row (any word the game sends), name, text, value, extra; a missing or bad sentence drops the "
           "entry, a long one is cut");
-    entries = Topic(f, "known", StateTopic::Known,
+    // LC20c: a permanent event row names its event with its line or `coloured: false`; other rows carry no such key.
+    entries = Topic(f, "history-events", BotStateTopic::History,
+                    {{"kill", "event", 3, 0, "You slew Hogger.", "", 1207, "He fell hard."},
+                     {"level", "event", 2, 0, "You reached level 40.", "", 1208, ""},
+                     {"Westfall", "zone", 2, 0, "You have spent time in Westfall."}});
+    std::set<std::string> const plain = {"row", "name", "text", "value", "extra"};
+    Check(entries.size() == 3 && Keys(entries.at(0), {"row", "name", "text", "value", "extra", "event", "colour"}) &&
+              entries.at(0).at("event") == 1207 && entries.at(0).at("colour") == "He fell hard." &&
+              Keys(entries.at(1), {"row", "name", "text", "value", "extra", "event", "coloured"}) &&
+              entries.at(1).at("event") == 1208 && entries.at(1).at("coloured") == false && Keys(entries.at(2), plain),
+          "history events: an id with its colour line or coloured false; a row without an event has neither");
+    std::vector<StateEntry> full;
+    for (int i = 0; i < 24; ++i)
+    {
+        std::string const number = std::to_string(100 + i);
+        full.push_back({"kill " + number, "event", i, 0, number + std::string(197, 't'), "",
+                        static_cast<uint32_t>(i + 1), std::string(160, 'c')});
+    }
+    entries = Topic(f, "history-full", BotStateTopic::History, full);
+    Check(entries.size() == 24 && entries.dump().size() > 8192 && entries.at(23).at("colour") == std::string(160, 'c'),
+          "history: 24 full rows with their lines all arrive");
+    entries = Topic(f, "known", BotStateTopic::Known,
                     {{"Aldric", "bot", 0, 2, "Aldric, a human paladin, fought beside you."}, {"Brug", "bot", 1, 1, ""}});
     Check(entries.size() == 1 && entries.at(0).at("name") == "Aldric" && entries.at(0).at("extra") == 2,
           "known rows: the bot by name with the events shared");
@@ -693,7 +731,7 @@ void Topics()
     std::string accented;
     for (int i = 0; i < 40; ++i)
         accented += "\xC3\xA9";
-    entries = Topic(f, "names", StateTopic::Spells,
+    entries = Topic(f, "names", BotStateTopic::Spells,
                     {{std::string(100, 'x'), "", 1, 0},
                      {"x" + accented, "", 1, 0},
                      {"Bad\nline", "", 1, 0},
@@ -703,21 +741,21 @@ void Topics()
     Check(entries.at(0).at("name") == std::string(64, 'x'), "name cut at 64 bytes");
     Check(entries.at(1).at("name").get<std::string>().size() == 63, "name cut on a character boundary");
 
-    // Worst case per topic stays inside 8 KB without the byte cut.
+    // Worst case per topic stays inside 16 KB without the byte cut.
     for (std::size_t t = 0; t < StateTopicCount; ++t)
     {
-        auto const topic = static_cast<StateTopic>(t);
+        auto const topic = static_cast<BotStateTopic>(t);
         std::vector<StateEntry> worst;
         for (int i = 0; i < 60; ++i)
             worst.push_back({std::to_string(i) + std::string(64, 'w'),
-                             topic == StateTopic::Inventory    ? "equipped"
-                             : topic == StateTopic::Quests     ? "complete"
-                             : topic == StateTopic::Strategies ? "non_combat"
+                             topic == BotStateTopic::Inventory    ? "equipped"
+                             : topic == BotStateTopic::Quests     ? "complete"
+                             : topic == BotStateTopic::Strategies ? "non_combat"
                                                                : "row_word",
-                             topic == StateTopic::Inventory ? 5 : 604800, 10000,
+                             topic == BotStateTopic::Inventory ? 5 : 604800, 10000,
                              std::string(ChannelMaxTopicText, 'w')});
         auto const result = Topic(f, "worst-" + std::to_string(t), topic, worst);
-        Check(result.size() == (topic == StateTopic::Strategies ? 0 : RowLimit(topic)), "worst case count");
+        Check(result.size() == (topic == BotStateTopic::Strategies ? 0 : RowLimit(topic)), "worst case count");
     }
 
     // Terminal once, unknown topic value refused, wrong work refused.
@@ -725,19 +763,20 @@ void Topics()
     Check(f.policy.Receive(StateQuery(f, "once", "spells").dump(), f.scope, now, message, "work") == ChannelError::None,
           "query for terminal check");
     std::string body;
-    Check(f.policy.FinishTopic(message.envelope, f.scope, static_cast<StateTopic>(StateTopicCount), {}, now, body) ==
+    Check(f.policy.FinishTopic(message.envelope, f.scope, static_cast<BotStateTopic>(StateTopicCount), {}, now, body) ==
                   ChannelError::Invalid &&
               body.empty(),
           "unknown topic value refused");
-    Check(f.policy.FinishTopic(message.envelope, f.scope, StateTopic::Spells, {}, now, body) == ChannelError::None &&
+    Check(f.policy.FinishTopic(message.envelope, f.scope, BotStateTopic::Spells, {}, now, body) == ChannelError::None &&
               Json::parse(body).at("entries").empty(),
           "empty topic result");
-    Check(f.policy.FinishTopic(message.envelope, f.scope, StateTopic::Spells, {}, now, body) == ChannelError::Stale &&
+    Check(f.policy.FinishTopic(message.envelope, f.scope, BotStateTopic::Spells, {}, now, body) ==
+                  ChannelError::Stale &&
               body.empty(),
           "topic result terminal once");
     f.Open("gen");
     ChannelEnvelope envelope{f.scope.instance, f.scope.provider, f.scope.epoch, "gen", deadline.unixMs};
-    Check(f.policy.FinishTopic(envelope, f.scope, StateTopic::Spells, {}, now, body) == ChannelError::Stale,
+    Check(f.policy.FinishTopic(envelope, f.scope, BotStateTopic::Spells, {}, now, body) == ChannelError::Stale,
           "a generation route never carries a topic result");
 }
 
@@ -793,7 +832,7 @@ void Catalogue()
         f.Open();
         Check(Abilities().rows.empty() && !CatalogueInstalled() && f.Receive(f.Command()) == ChannelError::Invalid &&
                   f.Receive(StateQuery(f, "refused-topic", "quests")) == ChannelError::Invalid &&
-                  !*StateTopicName(StateTopic::Quests) && f.policy.CommandReservations() == 0,
+                  !*StateTopicName(BotStateTopic::Quests) && f.policy.CommandReservations() == 0,
               "a refused index leaves no act, no topic and no topic name");
     }
     // LC3b (LC3a review 1): a catalogue the query cannot send, over its budget or not UTF-8, drops only the
@@ -805,7 +844,7 @@ void Catalogue()
         Check(Abilities().rows.size() == 17 && !CatalogueInstalled() &&
                   f.Receive(f.Command("standing")) == ChannelError::None &&
                   f.Receive(StateQuery(f, "standing-topic", "quests")) == ChannelError::None &&
-                  std::string(StateTopicName(StateTopic::Quests)) == "quests",
+                  std::string(StateTopicName(BotStateTopic::Quests)) == "quests",
               label);
     };
     auto large = TestAbilityIndex();
@@ -831,14 +870,14 @@ void Catalogue()
         chase["steps"][0]["act"] = "chase";
         ChannelMessage result;
         Check(f.policy.Receive(chase.dump(), f.scope, now, result, "work") == ChannelError::None &&
-                  std::get<ChannelCommand>(result.payload).steps.front().intent == PlayerbotBridge::Intent::Follow,
+                  std::get<ChannelCommand>(result.payload).steps.front().Operation == PlayerbotBridge::Intent::Follow,
               "the index's word decodes to its row's code");
         Check(f.Receive(StateQuery(f, "old-topic", "plan")) == ChannelError::Invalid &&
                   f.Receive(StateQuery(f, "gone-topic", "quests")) == ChannelError::Invalid &&
                   f.Receive(StateQuery(f, "kept-topic", "inventory")) == ChannelError::None,
               "only a topic the index lists is taken");
-        auto const plans = Topic(f, "new-topic", StateTopic::Plan, {{"rpg_travel", "goal", 1, 2}});
-        Check(plans.size() == 1 && std::string(StateTopicName(StateTopic::Plan)) == "plans",
+        auto const plans = Topic(f, "new-topic", BotStateTopic::Plan, {{"rpg_travel", "goal", 1, 2}});
+        Check(plans.size() == 1 && std::string(StateTopicName(BotStateTopic::Plan)) == "plans",
               "a topic is answered under the index's word");
     }
     Check(InstallTestAbilities(), "the double installs again");
@@ -884,7 +923,8 @@ void Catalogue()
     auto const& catalogue = json.at("catalogue");
     Check(catalogue.size() == 5 && catalogue.at("hash") == "0a1b2c3d4e5f6071" && catalogue.at("version") == 1 &&
               catalogue.at("maxSteps") == 3 &&
-              catalogue.at("abilities") == Json::array({"catalogue", "names", "steps", "facts", "past"}) &&
+              catalogue.at("abilities") ==
+                  Json::array({"catalogue", "names", "steps", "facts", "past", "route", "past_read"}) &&
               catalogue.at("rows").size() == 17,
           "hash, version, abilities, the most steps and every row");
     Check(catalogue.at("rows").at(1) == Json::parse(R"({"kind":"act","name":"mark",
@@ -927,6 +967,157 @@ void Catalogue()
               empty.empty(),
           "no catalogue without an index");
     Check(InstallTestAbilities(), "the double installs once more");
+}
+
+// LC20c: one permanent event with the bots that took part.
+Json PastQuery(Fixture const& f, std::string const& id, Json eventId = 1207)
+{
+    auto json = f.Query(id);
+    json["query"] = "past_event";
+    json["eventId"] = std::move(eventId);
+    return json;
+}
+
+PlayerbotBridge::PastEvent PastOf(Fixture const& f)
+{
+    return {1207,
+            "kill",
+            "You slew Hogger, an elite foe, in Elwynn Forest with Aldric and Maribel.",
+            3,
+            {{f.scope.botGuid, "Fixture", {"patient", "dry"}, "Kept the wolves off the cart all night."},
+             {f.scope.botGuid + 1, "Aldric", {"gruff"}, ""},
+             {f.scope.botGuid + 2, "Maribel", {}, ""}}};
+}
+
+std::string PastAnswer(Fixture& f, std::string const& id, PlayerbotBridge::PastEvent const& event)
+{
+    ChannelMessage message;
+    Check(f.policy.Receive(PastQuery(f, id).dump(), f.scope, now, message, "work") == ChannelError::None,
+          "past_event query admitted");
+    auto const& query = std::get<ChannelQuery>(message.payload);
+    Check(query.kind == QueryKind::PastEvent && query.eventId == 1207, "typed past_event query");
+    std::string body;
+    Check(f.policy.FinishPastEvent(message.envelope, f.scope, event, now, body) == ChannelError::None &&
+              body.size() <= MaxResponseBytes,
+          "past_event answered within the response cap");
+    std::string again;
+    Check(
+        f.policy.FinishPastEvent(message.envelope, f.scope, event, now, again) == ChannelError::Stale && again.empty(),
+        "a past_event query is answered once");
+    return body;
+}
+
+void PastEvents()
+{
+    Fixture f;
+    f.Open();
+    auto extra = PastQuery(f, "past-extra");
+    extra["topic"] = "history";
+    auto missing = PastQuery(f, "past-missing");
+    missing.erase("eventId");
+    auto grouped = PastQuery(f, "past-grouped");
+    grouped["query"] = "observable_group";
+    Check(f.Receive(extra) == ChannelError::Invalid && f.Receive(missing) == ChannelError::Invalid &&
+              f.Receive(grouped) == ChannelError::Invalid,
+          "past_event takes the route's keys and its event id; no other query takes the id");
+    for (Json const& id : {Json(0), Json(-1), Json(4294967296LL), Json("1207"), Json(1.5), Json()})
+        Check(f.Receive(PastQuery(f, "past-bad", id)) == ChannelError::Invalid, "an event id is 1 to 4294967295");
+    Check(f.Receive(PastQuery(f, "past-wide", 4294967295LL)) == ChannelError::None, "the largest event id");
+    auto other = PastQuery(f, "past-other");
+    other["botGuid"] = std::to_string(f.scope.botGuid + 1);
+    Check(f.Receive(other) == ChannelError::Stale, "past_event only for the route's own bot");
+
+    auto const json = Json::parse(PastAnswer(f, "past", PastOf(f)));
+    Check(json.size() == 8 && json.at("type") == "query.result" && json.at("requestId") == "past" &&
+              json.at("event") == Json::parse(R"({"eventId":1207,"kind":"kill",
+                  "text":"You slew Hogger, an elite foe, in Elwynn Forest with Aldric and Maribel.","daysAgo":3,
+                  "participants":[{"guid":"9007199254740994","name":"Fixture","traits":["patient","dry"],
+                                   "colour":"Kept the wolves off the cart all night."},
+                                  {"guid":"9007199254740995","name":"Aldric","traits":["gruff"]},
+                                  {"guid":"9007199254740996","name":"Maribel","traits":[]}]})"),
+          "the event field for field: the asking bot first, a guid each, no colour key without a line");
+
+    // Unusable participants are left out, bounds kept.
+    auto event = PastOf(f);
+    event.text = std::string(300, 't');
+    event.participants[0].traits.assign(40, std::string(MaxTraitBytes / 8, 'w'));
+    event.participants[0].traits[0] = " ";
+    event.participants[0].colour = "Two\nlines";
+    event.participants[1].guid = 0;
+    event.participants[2].name = "Bad\nname";
+    event.participants.push_back({f.scope.botGuid, "Twice", {}, ""});
+    event.participants.push_back({5, "Fixture", {}, ""});
+    event.participants.push_back({6, "Brug", {}, std::string(200, 'c')});
+    auto const bounded = Json::parse(PastAnswer(f, "past-bounded", event)).at("event");
+    auto const& people = bounded.at("participants");
+    Check(bounded.at("text") == std::string(ChannelMaxTopicText, 't') && people.size() == 2 &&
+              people.at(0).at("traits").size() == MaxTraitWords && !people.at(0).contains("colour") &&
+              people.at(1).at("name") == "Brug" && people.at(1).at("colour") == std::string(160, 'c'),
+          "text, traits and lines at their bounds; no guid, a bad name, a guid or a name twice: left out");
+
+    // The response cap: the last participants go, the asking bot stays; without long traits all 64 fit.
+    for (std::size_t const words : {0, 8})
+    {
+        auto raid = PastOf(f);
+        raid.participants.resize(1);
+        for (uint64_t i = 1; i < 70; ++i)
+            raid.participants.push_back({f.scope.botGuid + i, "Raider " + std::to_string(i),
+                                         std::vector<std::string>(words, std::string(100, 'w')),
+                                         std::string(160, 'c')});
+        auto const body = PastAnswer(f, "past-raid-" + std::to_string(words), raid);
+        auto const list = Json::parse(body).at("event").at("participants");
+        Check(list.at(0).at("guid") == std::to_string(f.scope.botGuid) &&
+                  list.back().at("name") == "Raider " + std::to_string(list.size() - 1) &&
+                  (words ? list.size() > 1 && list.size() < 64 && body.size() + 1200 > MaxResponseBytes
+                         : list.size() == ChannelMaxStoreRows),
+              "at most 64 participants, the ones past the response cap dropped from the end");
+    }
+
+    // No event to tell without the asking bot, its kind or its text.
+    using Spoil = void (*)(PlayerbotBridge::PastEvent&);
+    Spoil const spoiled[] = {
+        [](PlayerbotBridge::PastEvent& e) { e.participants.erase(e.participants.begin()); },
+        [](PlayerbotBridge::PastEvent& e) { e.participants[0].name.clear(); },
+        [](PlayerbotBridge::PastEvent& e) { e.participants[0].guid = 0; },
+        [](PlayerbotBridge::PastEvent& e) { e.participants.clear(); },
+        [](PlayerbotBridge::PastEvent& e) { e.kind = "Kill"; },
+        [](PlayerbotBridge::PastEvent& e) { e.text = "\xC3"; },
+    };
+    unsigned number = 0;
+    for (Spoil spoil : spoiled)
+    {
+        auto bad = PastOf(f);
+        spoil(bad);
+        auto const failure = Json::parse(PastAnswer(f, "past-spoiled-" + std::to_string(++number), bad));
+        Check(failure.at("type") == "failure" && failure.at("code") == "unavailable" && !failure.contains("event"),
+              "an event that cannot be told answers unavailable");
+    }
+    f.Open("gen-past");
+    ChannelEnvelope generation{f.scope.instance, f.scope.provider, f.scope.epoch, "gen-past", deadline.unixMs};
+    std::string body;
+    Check(f.policy.FinishPastEvent(generation, f.scope, PastOf(f), now, body) == ChannelError::Stale && body.empty(),
+          "a generation route never carries a past event");
+}
+
+// The bytes the hub's selftest reads (bridge/game/module-wire.txt).
+void PrintWire()
+{
+    Fixture f;
+    f.Open();
+    std::cout << "WIRE past_query " << PastQuery(f, "past").dump() << '\n';
+    std::cout << "WIRE past_event " << PastAnswer(f, "past", PastOf(f)) << '\n';
+    ChannelMessage message;
+    Check(f.policy.Receive(StateQuery(f, "history", "history").dump(), f.scope, now, message, "work") ==
+              ChannelError::None,
+          "history query admitted");
+    std::string body;
+    Check(f.policy.FinishTopic(message.envelope, f.scope, BotStateTopic::History,
+                               {{"kill", "event", 3, 0, "You slew Hogger.", "", 1207, "He fell hard."},
+                                {"level", "event", 2, 0, "You reached level 40.", "", 1208, ""},
+                                {"Westfall", "zone", 2, 0, "You have spent time in Westfall."}},
+                               now, body) == ChannelError::None,
+          "history answered");
+    std::cout << "WIRE history " << body << '\n';
 }
 
 // LC20b: the store packet's world, a double: the route bot, bots 3 and 4 are known (4 holds no shared statement and
@@ -1247,7 +1438,7 @@ Json StepWire(Fixture const& f, std::string const& id, Json steps)
 Json Step(char const* act, Json params = Json::object()) { return {{"act", act}, {"params", std::move(params)}}; }
 
 // The steps of one stepped command admitted on a fresh route, as its only reservation.
-std::vector<ChannelStep> Decoded(Json steps, char const* label)
+std::vector<Order> Decoded(Json steps, char const* label)
 {
     Fixture f;
     f.Open();
@@ -1266,32 +1457,33 @@ void Stepped()
         Decoded(Json::array({Step("mark", {{"target", "Hogger"}, {"icon", "skull"}}),
                              Step("go_to", {{"place", "Goldshire"}}), Step("meet_at", {{"place", "you"}})}),
                 "three steps decode");
-    Check(three.size() == 3 && three[0].intent == PlayerbotBridge::Intent::Mark && three[0].targetName == "Hogger" &&
-              !three[0].targetGuid && three[0].icon == 7 && three[1].intent == PlayerbotBridge::Intent::GoTo &&
-              three[1].place == "Goldshire" && three[2].intent == PlayerbotBridge::Intent::MeetAt &&
-              three[2].place == "you",
+    Check(three.size() == 3 && three[0].Operation == PlayerbotBridge::Intent::Mark && three[0].TargetName == "Hogger" &&
+              !three[0].Target && three[0].Icon == 7 && three[1].Operation == PlayerbotBridge::Intent::GoTo &&
+              three[1].PlaceName == "Goldshire" && three[2].Operation == PlayerbotBridge::Intent::MeetAt &&
+              three[2].PlaceName == "you",
           "each step's act and parameters, in order; a name and a place as given, a choice as its index");
     auto const ids =
         Decoded(Json::array({Step("focus_healing", {{"targetGuid", "44"}}), Step("quest", {{"questId", 42}}),
                              Step("mark", {{"targetGuid", "45"}, {"icon", "star"}})}),
                 "ids decode");
-    Check(ids[0].intent == PlayerbotBridge::Intent::FocusHealing && ids[0].targetGuid == 44 &&
-              ids[0].targetName.empty() && ids[1].intent == PlayerbotBridge::Intent::Quest && ids[1].questId == 42 &&
-              ids[1].questName.empty() && ids[2].targetGuid == 45 && ids[2].icon == 0,
+    Check(ids[0].Operation == PlayerbotBridge::Intent::FocusHealing && ids[0].Target == 44 &&
+              ids[0].TargetName.empty() && ids[1].Operation == PlayerbotBridge::Intent::Quest && ids[1].QuestId == 42 &&
+              ids[1].QuestName.empty() && ids[2].Target == 45 && ids[2].Icon == 0,
           "a unit and a quest by id");
     auto const named =
         Decoded(Json::array({Step("quest", {{"quest", "The Collector"}}),
-                             Step("attack_own_target", {{"target", std::string(ChannelMaxPlaceName, 'a')}})}),
+                             Step("attack", {{"target", std::string(ChannelMaxPlaceName, 'a')}})}),
                 "names decode");
-    Check(named[0].questName == "The Collector" && !named[0].questId &&
-              named[1].intent == PlayerbotBridge::Intent::AttackOwnTarget &&
-              named[1].targetName.size() == ChannelMaxPlaceName,
+    Check(named[0].QuestName == "The Collector" && !named[0].QuestId &&
+              named[1].Operation == PlayerbotBridge::Intent::Attack &&
+              named[1].TargetName.size() == ChannelMaxPlaceName,
           "a quest by title, a unit by a name of the longest length");
     auto const choices = Decoded(
         Json::array({Step("formation", {{"shape", "line"}}), Step("quest", {{"questId", 7}}), Step("stay")}),
         "choices decode");
-    Check(choices[0].shape == 2 && choices[1].questId == 7 && choices[2].intent == PlayerbotBridge::Intent::Stay &&
-              !choices[2].icon && !choices[2].shape && !choices[2].questId,
+    Check(choices[0].Shape == PlayerbotBridge::FormationShape::Line && choices[1].QuestId == 7 &&
+              choices[2].Operation == PlayerbotBridge::Intent::Stay &&
+              !choices[2].Icon && choices[2].Shape == PlayerbotBridge::FormationShape::None && !choices[2].QuestId,
           "a shape as its choice's index, a quest by id, an act without parameters");
     {
         Fixture f;
@@ -1489,7 +1681,7 @@ void OpenRows()
     Change const refused[] = {
         [](AbilityIndex& index) { index.rows[3].name = "mark"; },
         [](AbilityIndex& index) { index.rows[3].code = index.rows[1].code; },
-        [](AbilityIndex& index) { index.rows[3].params[3].field = static_cast<AbilityField>(11); },
+        [](AbilityIndex& index) { index.rows[3].params[3].field = static_cast<OrderField>(11); },
         [](AbilityIndex& index)
         {
             auto twin = index.rows[3];
@@ -1520,18 +1712,19 @@ void OpenRows()
         Step("cast_on", {{"item", "Hearthstone"}, {"spell", "Frost Nova"}, {"times", 1000}, {"manner", "loudly"}});
     auto const open =
         Decoded(Json::array({cast, Step("mark", {{"target", "Hogger"}, {"icon", "skull"}})}), "an open act decodes");
-    Check(open.size() == 2 && static_cast<uint8_t>(open[0].intent) == TestOpenAct &&
-              open[0].itemName == "Hearthstone" && open[0].spellName == "Frost Nova" && open[0].count == 1000 &&
-              open[0].choice == 1 && !open[0].icon && !open[0].shape && open[0].place.empty() &&
-              !open[0].targetGuid && open[0].targetName.empty() && open[1].intent == PlayerbotBridge::Intent::Mark &&
-              open[1].icon == 7 && !open[1].choice && !open[1].count && open[1].itemName.empty(),
+    Check(open.size() == 2 && static_cast<uint8_t>(open[0].Operation) == TestOpenAct &&
+              open[0].ItemName == "Hearthstone" && open[0].SpellName == "Frost Nova" && open[0].Count == 1000 &&
+              open[0].Choice == 1 && !open[0].Icon && open[0].Shape == PlayerbotBridge::FormationShape::None &&
+              open[0].PlaceName.empty() &&
+              !open[0].Target && open[0].TargetName.empty() && open[1].Operation == PlayerbotBridge::Intent::Mark &&
+              open[1].Icon == 7 && !open[1].Choice && !open[1].Count && open[1].ItemName.empty(),
           "an item and a spell as named, a count as given, a choice as its index; the act beside it unchanged");
     auto const least = Decoded(Json::array({Step("cast_on", {{"item", std::string(ChannelMaxPlaceName, 'i')},
                                                              {"spell", "Blink"},
                                                              {"times", 1},
                                                              {"manner", "quietly"}})}),
                                "the least count and the longest name decode");
-    Check(least[0].count == 1 && least[0].choice == 0 && least[0].itemName.size() == ChannelMaxPlaceName,
+    Check(least[0].Count == 1 && least[0].Choice == 0 && least[0].ItemName.size() == ChannelMaxPlaceName,
           "a count of one, the first choice, a name of 64 bytes");
     auto const with = [&cast](char const* key, Json value)
     {
@@ -1614,7 +1807,8 @@ void OpenRows()
           "an open act's step is named by its row and refused in playerbots' words");
 
     // A topic past the fourteen: its argument under the row's parameter name, its entries in the lines form.
-    Check(RowLimit(static_cast<StateTopic>(TestOpenTopic)) == 6 && !RowLimit(static_cast<StateTopic>(TestOpenTopic + 1)),
+    Check(RowLimit(static_cast<BotStateTopic>(TestOpenTopic)) == 6 &&
+              !RowLimit(static_cast<BotStateTopic>(TestOpenTopic + 1)),
           "an open topic's limit is its row's; a topic the index lacks has none");
     {
         Fixture f;
@@ -1681,7 +1875,7 @@ void OpenRows()
         ChannelMessage other;
         Check(f.policy.Receive(asking("deeds-other", "name", "Hogger").dump(), f.scope, now, other, "work") ==
                       ChannelError::None &&
-                  f.policy.FinishTopic(other.envelope, f.scope, static_cast<StateTopic>(TestOpenTopic + 1), entries,
+                  f.policy.FinishTopic(other.envelope, f.scope, static_cast<BotStateTopic>(TestOpenTopic + 1), entries,
                                        now, body) == ChannelError::Invalid,
               "a topic the index lacks is never answered");
     }
@@ -1705,7 +1899,7 @@ void OpenRows()
     Check(InstallTestAbilities(), "the plain double installs again");
 }
 
-int main()
+int main(int argc, char** argv)
 {
     if (!InstallTestAbilities())  // LC3: the acts and topics are the installed index's.
     {
@@ -1714,6 +1908,11 @@ int main()
     }
     try
     {
+        if (argc > 1 && std::string(argv[1]) == "wire")
+        {
+            PrintWire();
+            return 0;
+        }
         IdentityAndTerminal();
         ExpiryAndScope();
         Schemas();
@@ -1721,6 +1920,7 @@ int main()
         Topics();
         Watches();
         Stores();
+        PastEvents();
         Catalogue();
         Stepped();
         SteppedResults();

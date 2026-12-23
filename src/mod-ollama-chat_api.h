@@ -39,4 +39,8 @@ OllamaEndpointSettings OllamaConfig_Snapshot();
 // Blocking. Call from a worker thread, never from the world thread.
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const& settings, OllamaBridge::Request const& request);
 
+// LC25b: asks the router. Blocking, from a worker thread only, as QueryOllamaBridge.
+OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const& settings,
+                                           OllamaBridge::RouteRequest const& request);
+
 #endif // MOD_OLLAMA_CHAT_API_H

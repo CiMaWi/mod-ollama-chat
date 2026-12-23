@@ -45,7 +45,10 @@ enum TeamId
 
 enum Language
 {
-    LANG_UNIVERSAL = 0
+    LANG_UNIVERSAL = 0,
+    LANG_ORCISH = 1,
+    LANG_DWARVISH = 6,
+    LANG_COMMON = 7
 };
 
 #endif  // OLLAMA_SELFTEST_SHARED_DEFINES_H

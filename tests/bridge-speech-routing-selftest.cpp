@@ -107,7 +107,7 @@ struct ChannelMgr
         static ChannelMgr manager;
         return &manager;
     }
-    Channel* GetChannel(std::string const&, Player*) { return &general; }
+    Channel* GetChannel(std::string const&, Player*, bool = true) { return &general; }
 };
 struct ObjectAccessor
 {
@@ -163,6 +163,7 @@ struct Cell
 #define OLLAMA_SELFTEST_GAME_DOUBLES
 
 // --- the production unit -----------------------------------------------------
+#include "../src/mod-ollama-chat_bridge_adapter.h"
 #include "../src/mod-ollama-chat_dispatch.cpp"
 
 // --- doubles of the module's other units ------------------------------------
@@ -189,6 +190,10 @@ OllamaBridge::DispatchGuard gameGuard;
 
 OllamaEndpointSettings OllamaConfig_Snapshot() { return config; }
 OllamaApiResult QueryOllamaBridge(OllamaEndpointSettings const&, OllamaBridge::Request const&) { return apiResult; }
+OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, OllamaBridge::RouteRequest const&)
+{
+    return {};
+}
 bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player* player) { return player->group != nullptr; }
 void OllamaWorldSnapshot::Build() {}
@@ -228,6 +233,8 @@ void OllamaChat_BridgeInstallAbilities() {}
 void OllamaChat_BridgeRefresh() {}
 void OllamaChat_BridgeReset() {}
 bool OllamaChat_BridgeWake(OllamaBridge::Watch const&) { return false; }
+bool OllamaChat_BridgeMaySay(OllamaChatRequest const&) { return true; }
+void OllamaChat_BridgeWentOut(OllamaChatRequest const&, std::string const&) {}
 void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const&, std::string const& reply)
 {
     ++rememberCalls;
@@ -258,12 +265,11 @@ OllamaWorldSnapshot World()
     return world;
 }
 
-// handler.cpp ProcessChat: `!g_Enable || !BridgeHuman(player) || channel || source not in the four`.
-bool OcBridgeGate(Player* sender, int source, bool channel)
+// handler.cpp ProcessChat: `!BridgeHuman(player) || !BridgeTakes(source, channel id) || BridgeCommandLine(...)`.
+bool OcBridgeGate(Player* sender, ChatChannelSourceLocal source, std::string const& text)
 {
-    return sender && OllamaIsRealPlayer(sender) && !channel &&
-           (source == SRC_WHISPER_LOCAL || source == SRC_PARTY_LOCAL || source == SRC_SAY_LOCAL ||
-            source == SRC_YELL_LOCAL);
+    return sender && OllamaIsRealPlayer(sender) &&
+           BridgeTakes(source, source == SRC_GENERAL_LOCAL ? GENERAL_CHANNEL : 0) && !BridgeCommandLine(source, text);
 }
 
 void Hear(Player* sender, Player* receiver, int source, std::string const& text)
@@ -277,7 +283,7 @@ void Hear(Player* sender, Player* receiver, int source, std::string const& text)
         if (source == SRC_WHISPER_LOCAL && PlayerbotsMgr::instance().GetPlayerbotAI(receiver))
             ++pbParses;
     }
-    if (OcBridgeGate(sender, source, source == SRC_GENERAL_LOCAL))
+    if (OcBridgeGate(sender, static_cast<ChatChannelSourceLocal>(source), text))
         ++ocRequests;
     // A hook that fires during the send delivers the same completion again: it must find the claim taken.
     if (nested)
@@ -482,17 +488,34 @@ void SpeechTests()
             ExpectReleased(done, label);
             // (v) The bot's own line coming back through every chat hook opens no request and parses nothing.
             for (auto const& line : std::vector<Heard>(heard))
-                for (int source : {SRC_WHISPER_LOCAL, SRC_PARTY_LOCAL, SRC_SAY_LOCAL, SRC_YELL_LOCAL})
+                for (int source : {SRC_WHISPER_LOCAL, SRC_PARTY_LOCAL, SRC_SAY_LOCAL, SRC_YELL_LOCAL, SRC_GUILD_LOCAL,
+                                   SRC_GENERAL_LOCAL})
                 {
                     Hear(&bot, &otherBot, source, line.text);
                     Hear(&otherBot, &bot, source, line.text);
                 }
             Check(!commandLines && !pbParses && !ocRequests, label + ": no feedback loop");
         }
-    // The gate model is not vacuous: the same line from a human opens a request, a command line parses for a bot.
+    // The gate is not vacuous: a human's line opens a request, a command line parses for a bot and opens none where
+    // playerbots has a chat hook.
     Reset();
     Hear(&players[2], &bot, SRC_WHISPER_LOCAL, "#follow");
-    Check(ocRequests == 1 && pbParses == 1 && commandLines == 1, "gate and hook models see a human's command line");
+    Check(!ocRequests && pbParses == 1 && commandLines == 1, "gate and hook models see a human's command line");
+    for (int source : {SRC_WHISPER_LOCAL, SRC_PARTY_LOCAL, SRC_GUILD_LOCAL, SRC_GENERAL_LOCAL})
+    {
+        ocRequests = 0;
+        Hear(&players[2], &bot, source, "#follow");
+        Check(!ocRequests, "a command line opens no request");
+        Hear(&players[2], &bot, source, "Follow me.");
+        Check(ocRequests == 1, "any other line of a human opens one");
+    }
+    for (auto const source : {SRC_SAY_LOCAL, SRC_YELL_LOCAL})
+        Check(!BridgeCommandLine(source, "#follow"), "say and yell have no command lines");
+    for (uint32_t id = 0; id < 30; ++id)
+        Check(BridgeTakes(SRC_GENERAL_LOCAL, id) == (id == 1 || id == 2 || id == 22),
+              "General, Trade and LocalDefense, no other channel");
+    for (auto const source : {SRC_UNDEFINED_LOCAL, SRC_RAID_LOCAL, SRC_OFFICER_LOCAL})
+        Check(!BridgeTakes(source, 0), "no raid and no officer chat");
 }
 
 // (iii) A rejected route and a command line from any source leave no claim and send nothing.

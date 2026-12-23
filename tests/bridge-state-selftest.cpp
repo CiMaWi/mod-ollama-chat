@@ -2,7 +2,8 @@
 // and calls Build and ActivityCode only; no game headers, no HTTP peer. Moved here from bridge-selftest (J5f, J6e-c,
 // LC10) so the wire of every state key is proven by a runnable test. The state and the lasting facts are
 // playerbots' own structs (BridgeBotState.h, BridgeBotFacts.h); OpenKeyChecks proves that a key playerbots adds
-// reaches the wire with no module edit.
+// reaches the wire with no module edit. With the argument `wire` it prints the request the hub's selftest-lc20c.mjs
+// reads instead (a WIRE line).
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -424,6 +425,14 @@ Facts FullFacts()
     return facts;
 }
 
+PlayerbotBridge::BotCircle SiblingCircle()
+{
+    return {7,
+            "siblings",
+            2,
+            {{11, "Brann", "Dwarf", "Death Knight", "male"}, {12, "Mira", "Night Elf", "Priest", "female"}}};
+}
+
 void FactsChecks()
 {
     using namespace OllamaBridge;
@@ -489,15 +498,13 @@ void FactsChecks()
     facts.lasting.makes.assign(9, {"Cooking", {"a", "b", "c", "d", "e"}});
     facts.lasting.makes.push_back({"", {"x"}});
     facts.lasting.servants.assign(9, "Grimtooth");
-    facts.lasting.relatives = {"Brann", " "};
     PutFacts(request, facts);
     auto wire = InputWire(request)["facts"];
     Check(wire["who"]["level"] == 255 && !wire.contains("guild") && !wire.contains("standing") &&
               wire["phrase"] == std::string(96, 'p') &&
               wire["crafts"] ==
                   nlohmann::json::parse(R"([{"name":"Herbalism","rank":"rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"}])") &&
-              wire["makes"].size() == 8 && wire["makes"][0]["items"].size() == 4 && wire["servants"].size() == 8 &&
-              wire["relatives"] == nlohmann::json::array({"Brann"}),
+              wire["makes"].size() == 8 && wire["makes"][0]["items"].size() == 4 && wire["servants"].size() == 8,
           "lc10: level capped, pairs need both texts (word cut at 32), lists at their caps, blanks dropped");
     facts = FullFacts();
     facts.lasting.makes.clear();
@@ -513,6 +520,45 @@ void FactsChecks()
     facts.lasting.phrase = std::string(97, 'p');
     PutFacts(request, facts);
     Check(InputWire(request)["facts"]["phrase"] == std::string(96, 'p'), "lc10: phrase cut at 96 bytes");
+
+    // LC20c: the bot's past, ten statements of 240 bytes whole and in order; without one, no key.
+    facts = FullFacts();
+    PutFacts(request, facts);
+    Check(!InputWire(request)["facts"].contains("before"), "lc20c: a bot without a past sends no before key");
+    for (int i = 0; i < 11; ++i)
+        facts.lasting.before.push_back(std::string(1, static_cast<char>('a' + i)) + std::string(239, 'x'));
+    PutFacts(request, facts);
+    auto const before = InputWire(request)["facts"]["before"];
+    Check(before ==
+              nlohmann::json(std::vector<std::string>(facts.lasting.before.begin(), facts.lasting.before.begin() + 10)),
+          "lc20c: ten statements of 240 bytes arrive whole and in order, an eleventh is dropped");
+
+    // LC20f: the circle. Three bots, the others named; one whose others are gone; none, no key.
+    facts = FullFacts();
+    PutFacts(request, facts);
+    Check(!InputWire(request)["facts"].contains("circle") && !InputWire(request)["facts"].contains("relatives"),
+          "lc20f: a bot without a circle sends no circle key, and no relatives any more");
+    facts.lasting.circle = SiblingCircle();
+    PutFacts(request, facts);
+    Check(InputWire(request)["facts"]["circle"] == nlohmann::json::parse(R"({"id":7,"kind":"siblings","shared":2,
+        "members":[{"guid":"11","name":"Brann","race":"Dwarf","class":"Death Knight","gender":"male"},
+                   {"guid":"12","name":"Mira","race":"Night Elf","class":"Priest","gender":"female"}]})"),
+          "lc20f: a circle of three: id, kind, shared and the two others with their exact keys");
+    facts.lasting.circle->members.clear();
+    PutFacts(request, facts);
+    Check(InputWire(request)["facts"]["circle"] ==
+              nlohmann::json::parse(R"({"id":7,"kind":"siblings","shared":2,"members":[]})"),
+          "lc20f: the others gone: the circle stays with shared told and an empty members list");
+    facts.lasting.circle = SiblingCircle();
+    facts.lasting.circle->shared = 9;
+    facts.lasting.circle->members[0].race = " ";
+    facts.lasting.circle->members.push_back(facts.lasting.circle->members[1]);
+    facts.lasting.circle->members.push_back(facts.lasting.circle->members[1]);
+    PutFacts(request, facts);
+    wire = InputWire(request)["facts"];
+    Check(wire["circle"]["shared"] == 3 && wire["circle"]["members"].size() == 2 &&
+              wire["circle"]["members"][0]["name"] == "Mira",
+          "lc20f: shared capped at 3, a member missing a text left out, at most two others");
 
     // LC18e: visits in the reader's order, land only when given, an entry without its name or kind dropped, at most 24.
     facts = FullFacts();
@@ -621,7 +667,10 @@ void FactsChecks()
     cap.lasting.makes.assign(8, {std::string(64, 'm'), std::vector<std::string>(4, std::string(64, 'u'))});
     cap.lasting.servants.assign(8, std::string(64, 's'));
     cap.lasting.standing.assign(6, {std::string(64, 'f'), std::string(32, 'w')});
-    cap.lasting.relatives.assign(8, std::string(64, 'k'));
+    cap.lasting.circle = PlayerbotBridge::BotCircle{
+        4294967295u, "siblings", 3,
+        std::vector<PlayerbotBridge::BotCircleMember>(
+            2, {18446744073709551615ull, std::string(64, 'k'), std::string(64, 'k'), std::string(64, 'k'), "female"})};
     cap.lasting.visits.assign(24, {std::string(64, 'n'), "continent", std::string(64, 'l'), 4294967295u});
     PutFacts(request, cap);
     request.input.traits.words.assign(32, "extremely careful");
@@ -724,12 +773,32 @@ void OpenKeyChecks()
     Check(entry.size() == 3 + 8 && entry["type"] == "beast" && entry.contains("extra_g") && !entry.contains("extra_h"),
           "open: an around entry keeps its own eight rows");
 }
+
+// LC20c, LC20f: a request of a bot with a circle and a past of ten statements, as the module sends it
+// (bridge/game/module-wire.txt).
+void PrintWire()
+{
+    auto request = Request();
+    auto facts = FullFacts();
+    for (int i = 0; i < 10; ++i)
+        facts.lasting.before.push_back(std::string(1, static_cast<char>('a' + i)) + std::string(239, 'x'));
+    facts.lasting.circle = SiblingCircle();
+    PutFacts(request, facts);
+    std::string body;
+    Check(Build(Settings(), request, {1000000, 10000}, body), "wire request built");
+    std::cout << "WIRE request " << body << '\n';
+}
 }  // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
+        if (argc > 1 && std::string(argv[1]) == "wire")
+        {
+            PrintWire();
+            return 0;
+        }
         StateChecks();
         WakeChecks();
         FactsChecks();

@@ -99,7 +99,7 @@ void OldFormRefused()
                                                 {"stay", empty},
                                                 {"flee", empty},
                                                 {"regroup", empty},
-                                                {"attack_own_target", {{"targetGuid", "12"}}},
+                                                {"attack", {{"targetGuid", "12"}}},
                                                 {"pull", {{"targetGuid", "12"}}},
                                                 {"mark", {{"targetGuid", "12"}, {"icon", 7}}},
                                                 {"focus_healing", {{"targetGuid", "12"}}},
@@ -151,10 +151,10 @@ void WireRefusals()
     invalid(Json::array({{{"act", "stay"}, {"params", Json::array()}}}));
     invalid(Json::array({{{"act", "stay"}, {"params", Json::object()}, {"intent", "stay"}}}));
     invalid(Json::array({Step("stay", {{"command", "do flee"}})}));
-    invalid(Json::array({Step("attack_own_target", {{"target", "Hogger"}, {"targetGuid", "12"}})}));
+    invalid(Json::array({Step("attack", {{"target", "Hogger"}, {"targetGuid", "12"}})}));
     for (Json const& guid :
          {Json(12), Json("0"), Json("01"), Json("-12"), Json("12;stay"), Json("18446744073709551616"), Json(" 12")})
-        invalid(Json::array({Step("attack_own_target", {{"targetGuid", guid}})}));
+        invalid(Json::array({Step("attack", {{"targetGuid", guid}})}));
     invalid(Json::array({Step("focus_healing")}));
     for (Json const& icon : {Json(-1), Json(8), Json("8"), Json("Skull")})
         invalid(Json::array({Step("mark", {{"target", "Hogger"}, {"icon", icon}})}));
@@ -197,7 +197,7 @@ void ActCodes()
         {"meet_at", {Intent::MeetAt, {{"place", "you"}}}},
         {"formation", {Intent::Formation, {{"shape", "line"}}}},
         {"focus_healing", {Intent::FocusHealing, {{"targetGuid", "12"}}}},
-        {"attack_own_target", {Intent::AttackOwnTarget, {{"target", "Hogger"}}}}};
+        {"attack", {Intent::Attack, {{"target", "Hogger"}}}}};
     std::size_t seen = 0;
     for (auto const& row : Abilities().rows)
     {
@@ -208,7 +208,7 @@ void ActCodes()
         Check(static_cast<uint8_t>(found->second.first) == row.code, "the double's row code is its act's Intent");
         Fixture fixture;
         auto const command = fixture.Stage(Json::array({Step(row.name, found->second.second)}), row.name);
-        Check(command.steps.size() == 1 && command.steps.front().intent == found->second.first,
+        Check(command.steps.size() == 1 && command.steps.front().Operation == found->second.first,
               "a staged step carries its act's Intent");
         ++seen;
     }
@@ -218,19 +218,20 @@ void ActCodes()
         fixture.Stage(Json::array({Step("formation", {{"shape", "spread"}}),
                                    Step("mark", {{"targetGuid", "12"}, {"icon", "star"}}), Step("stay")}),
                       "three");
-    Check(command.steps.size() == 3 && command.steps[0].intent == Intent::Formation && command.steps[0].shape == 1 &&
-              command.steps[1].intent == Intent::Mark && command.steps[1].targetGuid == 12 &&
-              command.steps[1].icon == 0 && command.steps[2].intent == Intent::Stay,
+    Check(command.steps.size() == 3 && command.steps[0].Operation == Intent::Formation &&
+              command.steps[0].Shape == PlayerbotBridge::FormationShape::Spread &&
+              command.steps[1].Operation == Intent::Mark && command.steps[1].Target == 12 &&
+              command.steps[1].Icon == 0 && command.steps[2].Operation == Intent::Stay,
           "a three-step order keeps each step's act and parameters in order");
     Check(command.issuerGuid == Controller && command.botGuid == Bot && command.commandId == "three",
           "the order keeps its issuer, bot and id");
 }
 
-// J5e and DS.13: every refusal names a short code and a plain sentence the bot can say; DS.14 adds five.
+// J5e and DS.13: every refusal of the module names a short code and a plain sentence the bot can say.
 void RefusalWords()
 {
     std::set<std::string> codes;
-    for (unsigned value = 1; value <= static_cast<unsigned>(CommandRefusal::UnknownName); ++value)
+    for (unsigned value = 1; value <= static_cast<unsigned>(CommandRefusal::Failed); ++value)
     {
         auto const words = DescribeRefusal(static_cast<CommandRefusal>(value));
         std::string const code = words.code;
@@ -254,29 +255,6 @@ void RefusalWords()
         auto const words = DescribeRefusal(refusal);
         return std::string(words.code) == code && std::string(words.text) == text;
     };
-    Check(said(CommandRefusal::Dead, "dead", "You are dead."), "dead sentence");
-    Check(said(CommandRefusal::Battleground, "battleground", "You are in a battleground, where this cannot be done."),
-          "battleground sentence");
-    Check(said(CommandRefusal::Travelling, "travelling", "You are in flight; this cannot be done until you land."),
-          "travelling sentence");
-    Check(said(CommandRefusal::NotWithYou, "not_with_you", "The one who asked is not the one you follow."),
-          "not_with_you sentence");
-    Check(said(CommandRefusal::TooFar, "too_far", "The one who asked is too far away."), "too_far sentence");
-    // WT18b: the planner's refusals of a goal verb.
-    Check(said(CommandRefusal::NotPlanner, "not_planner", "Your plans are not yours to change right now."),
-          "not_planner sentence");
-    Check(said(CommandRefusal::GoalHeld, "goal_held", "Your group holds to a goal, and you with it."),
-          "goal_held sentence");
-    Check(said(CommandRefusal::UnknownPlace, "unknown_place", "You do not know that place."), "unknown_place sentence");
-    Check(said(CommandRefusal::NoRoute, "no_route", "You know no way there."), "no_route sentence");
-    Check(said(CommandRefusal::NoSuchQuest, "no_such_quest", "That quest is not in your quest log."),
-          "no_such_quest sentence");
-    Check(said(CommandRefusal::NothingHere, "nothing_here", "There is nothing for you to do here."),
-          "nothing_here sentence");
-    Check(said(CommandRefusal::AlreadyThere, "already_there", "You are already there."), "already_there sentence");
-    // LC3: playerbots' sentence for a name it does not know (a named order).
-    Check(said(CommandRefusal::UnknownName, "unknown_name", "You know nothing by that name."),
-          "unknown_name sentence");
     Check(said(CommandRefusal::Failed, "failed", "You tried, but it did not work."), "failed sentence");
 }
 

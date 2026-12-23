@@ -20,21 +20,6 @@ extern float      g_SayDistance;
 extern float      g_YellDistance;
 
 // --------------------------------------------
-// Bot/Player Chatter Probability & Limits
-// --------------------------------------------
-// Per-channel-type reply chances
-extern uint32_t   g_PlayerReplyChance_Say;
-extern uint32_t   g_BotReplyChance_Say;
-extern uint32_t   g_PlayerReplyChance_Channel;
-extern uint32_t   g_BotReplyChance_Channel;
-extern uint32_t   g_PlayerReplyChance_Party;
-extern uint32_t   g_BotReplyChance_Party;
-extern uint32_t   g_PlayerReplyChance_Guild;
-extern uint32_t   g_BotReplyChance_Guild;
-
-extern uint32_t   g_MaxBotsToPick;
-
-// --------------------------------------------
 // Bridge link
 // --------------------------------------------
 
@@ -55,17 +40,7 @@ extern uint32_t g_MaxQueueDepth;
 // --------------------------------------------
 // Conversation governor
 // --------------------------------------------
-extern bool     g_RequireRecentHuman;
-extern uint32_t g_HumanWindowSeconds;
-// Party/raid groups at or below this many members count as direct address.
-// 0 disables the group case entirely.
-extern uint32_t g_DirectAddressGroupSize;
-// How long after a bot answers someone that person keeps its attention in
-// that scope. 0 disables the open-conversation rule.
-extern uint32_t g_ConversationWindowSeconds;
-// Reply chance used instead of the ambient per-channel chance when the line
-// is aimed at this bot.
-extern uint32_t g_DirectAddressReplyChance;
+extern uint8_t  g_MaxChainDepth;
 extern uint32_t g_GlobalMessagesPerMinute;
 
 // --------------------------------------------
@@ -77,7 +52,6 @@ extern bool        g_RoleplayCrossFactionGibberish;
 // --------------------------------------------
 // Channel Disable Settings
 // --------------------------------------------
-extern bool g_DisableForCustomChannels;
 extern bool g_DisableForSayYell;
 extern bool g_DisableForGuild;
 extern bool g_DisableForParty;
