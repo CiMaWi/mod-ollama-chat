@@ -41,10 +41,10 @@ hears it. The bot it names gets a `generation` with `input.speakerBot` and `spee
 
 | Type | Additional exact fields | Owner/direction |
 | --- | --- | --- |
-| query | controllerGuid, botGuid, query:"observable_group" or "catalogue", or query:"bot_state" with topic (route: and place) | Authenticated native to game |
+| query | controllerGuid, botGuid, query:"observable_group" or "catalogue", or query:"bot_state" with topic (route: and place), or query:"past_event" with eventId | Authenticated native to game |
 | command | commandId, issuerGuid, botGuid, steps (LC3b; LCB2: the only form) | Authenticated native to game; staged typed proposal |
 | failure | code: unavailable/timeout/invalid_input/cancelled | Game-created by FinishFailure (a query the game cannot answer, a route the game cancels); never inbound |
-| query.result | units; a catalogue query: catalogue | Game-created by FinishQuery, FinishCatalogue |
+| query.result | units; a bot_state query: topic, entries; a catalogue query: catalogue; a past_event query: event | Game-created by FinishQuery, FinishTopic, FinishCatalogue, FinishPastEvent |
 | command.result | commandId, outcome: applied/rejected/failed; a stepped command: steps | Game-created by FinishCommand |
 
 Generation encoding remains the existing J4 builder; `OpenGeneration` registers its exact game-owned id/scope/deadline
@@ -80,6 +80,10 @@ The record topics (LC7: history, lately, known) add text, one in-world sentence 
 (`ChannelMaxTopicText`, cut on a character boundary); an entry without one is dropped. A history entry of a permanent
 event also carries `event` (its record event id) with either `colour` (its line, at most 160 bytes) or
 `coloured: false` (LC20c).
+A `past_event` query (LC20c) names one such event by its `eventId` (1..4294967295). Its `event` holds eventId, kind,
+text (at most 200 bytes), daysAgo and participants: the asking bot first, then the other bots that took part, each with
+guid, name, traits (`[]` without any) and `colour` when it has a line. At most 64, and those that no longer fit
+the 32768-byte response are dropped from the end. The bot has no permanent row of that id: `unavailable`.
 Retirement selects no new epoch until the old work has drained.
 
 LC3: the acts and the topic words are playerbots' (its catalogue rows and `TopicRows`).
@@ -97,7 +101,7 @@ the log says `Bridge ability catalogue not sent` (error). Otherwise the log says
 N rows, hash H, B bytes.` (info). A `catalogue` query carries observable_group's exact keys and is route-bound
 like every query. Its result is the envelope plus `catalogue`: `hash` (FNV-1a 64 of playerbots' `CatalogueText`
 as 16 lowercase hex digits, compared as a string, never recomputed), `version` (the catalogue format, 1),
-`abilities` (what this module takes beyond the old wire, `["catalogue", "names", "steps", "facts", "past", "route"]`
+`abilities` (what this module takes beyond the old wire, `["catalogue", "names", "steps", "facts", "past", "route", "past_read"]`
 today; not hashed), `maxSteps` and `rows`. Each row has kind (act or topic), name, sentence, params (name, kind,
 sentence, choices), refusals (word,
 sentence), effect (`none` for every row since LC.36), done, state, event and limit. The answer is built once at install and stays under 24 KB of

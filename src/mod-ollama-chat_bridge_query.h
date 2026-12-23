@@ -30,6 +30,13 @@ public:
         entries.clear();
         return false;
     }
+    // LC20c: one permanent event of the ticket's own bot with the bots that took part; false when it has none of that
+    // id or cannot be read.
+    virtual bool ReadPast(WorldTicket const& /*ticket*/, uint32_t /*eventId*/, PlayerbotBridge::PastEvent& event)
+    {
+        event = {};
+        return false;
+    }
     // J6e-c: what a watch needs of botGuid (ready, combat, activity code); false when the bot cannot be read or is not
     // ready (offline, out of the world, in a battleground or arena, partner offline). Never another unit's state.
     virtual bool ReadWatch(uint64_t /*botGuid*/, uint64_t /*partnerGuid*/, WatchFacts& facts)

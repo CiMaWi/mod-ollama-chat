@@ -300,6 +300,11 @@ bool ReadBotStateTopic(ObjectGuid const&, BotStateTopic, std::string const&, std
     items.clear();
     return false;
 }
+bool ReadPastEvent(ObjectGuid const&, uint32_t, PastEvent& event)
+{
+    event = {};
+    return false;
+}
 std::span<AbilityRow const> AbilityRows() { return {}; }
 std::vector<AbilityData> Catalogue() { return {}; }
 uint64_t CatalogueHash(std::vector<AbilityData> const&) { return 0; }

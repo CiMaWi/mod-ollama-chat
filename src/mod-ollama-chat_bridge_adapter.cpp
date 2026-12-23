@@ -387,6 +387,11 @@ public:
         return BridgeBotStateTopic(ticket.scope.botGuid, topic, place, entries);
     }
 
+    bool ReadPast(OllamaBridge::WorldTicket const& ticket, uint32_t eventId, PlayerbotBridge::PastEvent& event) override
+    {
+        return PlayerbotBridge::ReadPastEvent(ObjectGuid(ticket.scope.botGuid), eventId, event);
+    }
+
     bool ReadWatch(uint64_t botGuid, uint64_t partnerGuid, OllamaBridge::WatchFacts& facts) override
     {
         return BridgeWatchFacts(botGuid, partnerGuid, facts);

@@ -474,6 +474,11 @@ bool ReadBotStateTopic(ObjectGuid const&, BotStateTopic, std::string const&, std
     items.clear();
     return false;
 }
+bool ReadPastEvent(ObjectGuid const&, uint32_t, PastEvent& event)
+{
+    event = {};
+    return false;
+}
 // LC3: the tests install bridge-ability-double.h's index; the adapter's own installer is not run.
 std::span<AbilityRow const> AbilityRows() { return {}; }
 std::vector<AbilityData> Catalogue() { return {}; }

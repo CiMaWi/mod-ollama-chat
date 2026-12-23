@@ -79,8 +79,9 @@ struct ChannelStepResult
 enum class QueryKind : uint8_t
 {
     ObservableGroup,
-    BotState,  // DS.14 (d), J5f-b: one topic of the bot's own state.
-    Catalogue  // LC3: the ability catalogue; plain data, it names no unit.
+    BotState,   // DS.14 (d), J5f-b: one topic of the bot's own state.
+    Catalogue,  // LC3: the ability catalogue; plain data, it names no unit.
+    PastEvent   // LC20c: one permanent event of the bot's record with the bots that took part.
 };
 
 // The topics before Needs have an entry shape of their own. LC16c: a topic row of the installed index from Needs on is
@@ -177,6 +178,7 @@ struct ChannelQuery
     QueryKind kind = QueryKind::ObservableGroup;
     PlayerbotBridge::BotStateTopic topic = PlayerbotBridge::BotStateTopic::Inventory;  // Only for QueryKind::BotState.
     std::string place;                         // WT18b: route only, the place the route goes to.
+    uint32_t eventId = 0;                      // LC20c: only for QueryKind::PastEvent, never 0 there.
 };
 // J6e-c: arm, replace or clear the route bot's watch; its id shares the command replay namespace.
 struct ChannelWatch
@@ -279,6 +281,12 @@ public:
     // LC3: a catalogue result (`catalogue`: hash, version, abilities, maxSteps, rows), the installed index's.
     ChannelError FinishCatalogue(ChannelEnvelope const& envelope, WorldScope const& current, Clock now,
                                  std::string& body);
+    // LC20c: a past_event result (`event`: eventId, kind, text, daysAgo, participants), the asking bot first. A
+    // participant without a usable name or guid, or one named twice, is left out; those that no longer fit
+    // MaxResponseBytes are dropped from the end. Answers the failure `unavailable` when the asking bot, the kind or the
+    // text is unusable.
+    ChannelError FinishPastEvent(ChannelEnvelope const& envelope, WorldScope const& current,
+                                 PlayerbotBridge::PastEvent const& event, Clock now, std::string& body);
     ChannelError FinishFailure(ChannelEnvelope const& envelope, ChannelFailure failure, WorldScope const& current,
                                Clock now, std::string& body);
     // J5e: a rejected or failed outcome carries `reason` and `reasonText` (None words as cannot_now or failed).

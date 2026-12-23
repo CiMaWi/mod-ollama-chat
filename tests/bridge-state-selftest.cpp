@@ -2,7 +2,8 @@
 // and calls Build and ActivityCode only; no game headers, no HTTP peer. Moved here from bridge-selftest (J5f, J6e-c,
 // LC10) so the wire of every state key is proven by a runnable test. The state and the lasting facts are
 // playerbots' own structs (BridgeBotState.h, BridgeBotFacts.h); OpenKeyChecks proves that a key playerbots adds
-// reaches the wire with no module edit.
+// reaches the wire with no module edit. With the argument `wire` it prints the request the hub's selftest-lc20c.mjs
+// reads instead (a WIRE line).
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -736,12 +737,30 @@ void OpenKeyChecks()
     Check(entry.size() == 3 + 8 && entry["type"] == "beast" && entry.contains("extra_g") && !entry.contains("extra_h"),
           "open: an around entry keeps its own eight rows");
 }
+
+// LC20c: a request of a bot with a past of ten statements, as the module sends it (bridge/game/module-wire.txt).
+void PrintWire()
+{
+    auto request = Request();
+    auto facts = FullFacts();
+    for (int i = 0; i < 10; ++i)
+        facts.lasting.before.push_back(std::string(1, static_cast<char>('a' + i)) + std::string(239, 'x'));
+    PutFacts(request, facts);
+    std::string body;
+    Check(Build(Settings(), request, {1000000, 10000}, body), "wire request built");
+    std::cout << "WIRE request " << body << '\n';
+}
 }  // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     try
     {
+        if (argc > 1 && std::string(argv[1]) == "wire")
+        {
+            PrintWire();
+            return 0;
+        }
         StateChecks();
         WakeChecks();
         FactsChecks();

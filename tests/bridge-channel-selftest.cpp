@@ -1,4 +1,5 @@
-// Offline checks of the actual production channel helper; no game authority or effect executor.
+// Offline checks of the actual production channel helper; no game authority or effect executor. With the argument
+// `wire` it prints the answers the hub's selftest-lc20c.mjs reads instead (WIRE lines).
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -922,7 +923,8 @@ void Catalogue()
     auto const& catalogue = json.at("catalogue");
     Check(catalogue.size() == 5 && catalogue.at("hash") == "0a1b2c3d4e5f6071" && catalogue.at("version") == 1 &&
               catalogue.at("maxSteps") == 3 &&
-              catalogue.at("abilities") == Json::array({"catalogue", "names", "steps", "facts", "past", "route"}) &&
+              catalogue.at("abilities") ==
+                  Json::array({"catalogue", "names", "steps", "facts", "past", "route", "past_read"}) &&
               catalogue.at("rows").size() == 17,
           "hash, version, abilities, the most steps and every row");
     Check(catalogue.at("rows").at(1) == Json::parse(R"({"kind":"act","name":"mark",
@@ -965,6 +967,157 @@ void Catalogue()
               empty.empty(),
           "no catalogue without an index");
     Check(InstallTestAbilities(), "the double installs once more");
+}
+
+// LC20c: one permanent event with the bots that took part.
+Json PastQuery(Fixture const& f, std::string const& id, Json eventId = 1207)
+{
+    auto json = f.Query(id);
+    json["query"] = "past_event";
+    json["eventId"] = std::move(eventId);
+    return json;
+}
+
+PlayerbotBridge::PastEvent PastOf(Fixture const& f)
+{
+    return {1207,
+            "kill",
+            "You slew Hogger, an elite foe, in Elwynn Forest with Aldric and Maribel.",
+            3,
+            {{f.scope.botGuid, "Fixture", {"patient", "dry"}, "Kept the wolves off the cart all night."},
+             {f.scope.botGuid + 1, "Aldric", {"gruff"}, ""},
+             {f.scope.botGuid + 2, "Maribel", {}, ""}}};
+}
+
+std::string PastAnswer(Fixture& f, std::string const& id, PlayerbotBridge::PastEvent const& event)
+{
+    ChannelMessage message;
+    Check(f.policy.Receive(PastQuery(f, id).dump(), f.scope, now, message, "work") == ChannelError::None,
+          "past_event query admitted");
+    auto const& query = std::get<ChannelQuery>(message.payload);
+    Check(query.kind == QueryKind::PastEvent && query.eventId == 1207, "typed past_event query");
+    std::string body;
+    Check(f.policy.FinishPastEvent(message.envelope, f.scope, event, now, body) == ChannelError::None &&
+              body.size() <= MaxResponseBytes,
+          "past_event answered within the response cap");
+    std::string again;
+    Check(
+        f.policy.FinishPastEvent(message.envelope, f.scope, event, now, again) == ChannelError::Stale && again.empty(),
+        "a past_event query is answered once");
+    return body;
+}
+
+void PastEvents()
+{
+    Fixture f;
+    f.Open();
+    auto extra = PastQuery(f, "past-extra");
+    extra["topic"] = "history";
+    auto missing = PastQuery(f, "past-missing");
+    missing.erase("eventId");
+    auto grouped = PastQuery(f, "past-grouped");
+    grouped["query"] = "observable_group";
+    Check(f.Receive(extra) == ChannelError::Invalid && f.Receive(missing) == ChannelError::Invalid &&
+              f.Receive(grouped) == ChannelError::Invalid,
+          "past_event takes the route's keys and its event id; no other query takes the id");
+    for (Json const& id : {Json(0), Json(-1), Json(4294967296LL), Json("1207"), Json(1.5), Json()})
+        Check(f.Receive(PastQuery(f, "past-bad", id)) == ChannelError::Invalid, "an event id is 1 to 4294967295");
+    Check(f.Receive(PastQuery(f, "past-wide", 4294967295LL)) == ChannelError::None, "the largest event id");
+    auto other = PastQuery(f, "past-other");
+    other["botGuid"] = std::to_string(f.scope.botGuid + 1);
+    Check(f.Receive(other) == ChannelError::Stale, "past_event only for the route's own bot");
+
+    auto const json = Json::parse(PastAnswer(f, "past", PastOf(f)));
+    Check(json.size() == 8 && json.at("type") == "query.result" && json.at("requestId") == "past" &&
+              json.at("event") == Json::parse(R"({"eventId":1207,"kind":"kill",
+                  "text":"You slew Hogger, an elite foe, in Elwynn Forest with Aldric and Maribel.","daysAgo":3,
+                  "participants":[{"guid":"9007199254740994","name":"Fixture","traits":["patient","dry"],
+                                   "colour":"Kept the wolves off the cart all night."},
+                                  {"guid":"9007199254740995","name":"Aldric","traits":["gruff"]},
+                                  {"guid":"9007199254740996","name":"Maribel","traits":[]}]})"),
+          "the event field for field: the asking bot first, a guid each, no colour key without a line");
+
+    // Unusable participants are left out, bounds kept.
+    auto event = PastOf(f);
+    event.text = std::string(300, 't');
+    event.participants[0].traits.assign(40, std::string(MaxTraitBytes / 8, 'w'));
+    event.participants[0].traits[0] = " ";
+    event.participants[0].colour = "Two\nlines";
+    event.participants[1].guid = 0;
+    event.participants[2].name = "Bad\nname";
+    event.participants.push_back({f.scope.botGuid, "Twice", {}, ""});
+    event.participants.push_back({5, "Fixture", {}, ""});
+    event.participants.push_back({6, "Brug", {}, std::string(200, 'c')});
+    auto const bounded = Json::parse(PastAnswer(f, "past-bounded", event)).at("event");
+    auto const& people = bounded.at("participants");
+    Check(bounded.at("text") == std::string(ChannelMaxTopicText, 't') && people.size() == 2 &&
+              people.at(0).at("traits").size() == MaxTraitWords && !people.at(0).contains("colour") &&
+              people.at(1).at("name") == "Brug" && people.at(1).at("colour") == std::string(160, 'c'),
+          "text, traits and lines at their bounds; no guid, a bad name, a guid or a name twice: left out");
+
+    // The response cap: the last participants go, the asking bot stays; without long traits all 64 fit.
+    for (std::size_t const words : {0, 8})
+    {
+        auto raid = PastOf(f);
+        raid.participants.resize(1);
+        for (uint64_t i = 1; i < 70; ++i)
+            raid.participants.push_back({f.scope.botGuid + i, "Raider " + std::to_string(i),
+                                         std::vector<std::string>(words, std::string(100, 'w')),
+                                         std::string(160, 'c')});
+        auto const body = PastAnswer(f, "past-raid-" + std::to_string(words), raid);
+        auto const list = Json::parse(body).at("event").at("participants");
+        Check(list.at(0).at("guid") == std::to_string(f.scope.botGuid) &&
+                  list.back().at("name") == "Raider " + std::to_string(list.size() - 1) &&
+                  (words ? list.size() > 1 && list.size() < 64 && body.size() + 1200 > MaxResponseBytes
+                         : list.size() == ChannelMaxStoreRows),
+              "at most 64 participants, the ones past the response cap dropped from the end");
+    }
+
+    // No event to tell without the asking bot, its kind or its text.
+    using Spoil = void (*)(PlayerbotBridge::PastEvent&);
+    Spoil const spoiled[] = {
+        [](PlayerbotBridge::PastEvent& e) { e.participants.erase(e.participants.begin()); },
+        [](PlayerbotBridge::PastEvent& e) { e.participants[0].name.clear(); },
+        [](PlayerbotBridge::PastEvent& e) { e.participants[0].guid = 0; },
+        [](PlayerbotBridge::PastEvent& e) { e.participants.clear(); },
+        [](PlayerbotBridge::PastEvent& e) { e.kind = "Kill"; },
+        [](PlayerbotBridge::PastEvent& e) { e.text = "\xC3"; },
+    };
+    unsigned number = 0;
+    for (Spoil spoil : spoiled)
+    {
+        auto bad = PastOf(f);
+        spoil(bad);
+        auto const failure = Json::parse(PastAnswer(f, "past-spoiled-" + std::to_string(++number), bad));
+        Check(failure.at("type") == "failure" && failure.at("code") == "unavailable" && !failure.contains("event"),
+              "an event that cannot be told answers unavailable");
+    }
+    f.Open("gen-past");
+    ChannelEnvelope generation{f.scope.instance, f.scope.provider, f.scope.epoch, "gen-past", deadline.unixMs};
+    std::string body;
+    Check(f.policy.FinishPastEvent(generation, f.scope, PastOf(f), now, body) == ChannelError::Stale && body.empty(),
+          "a generation route never carries a past event");
+}
+
+// The bytes the hub's selftest reads (bridge/game/module-wire.txt).
+void PrintWire()
+{
+    Fixture f;
+    f.Open();
+    std::cout << "WIRE past_query " << PastQuery(f, "past").dump() << '\n';
+    std::cout << "WIRE past_event " << PastAnswer(f, "past", PastOf(f)) << '\n';
+    ChannelMessage message;
+    Check(f.policy.Receive(StateQuery(f, "history", "history").dump(), f.scope, now, message, "work") ==
+              ChannelError::None,
+          "history query admitted");
+    std::string body;
+    Check(f.policy.FinishTopic(message.envelope, f.scope, BotStateTopic::History,
+                               {{"kill", "event", 3, 0, "You slew Hogger.", "", 1207, "He fell hard."},
+                                {"level", "event", 2, 0, "You reached level 40.", "", 1208, ""},
+                                {"Westfall", "zone", 2, 0, "You have spent time in Westfall."}},
+                               now, body) == ChannelError::None,
+          "history answered");
+    std::cout << "WIRE history " << body << '\n';
 }
 
 // LC20b: the store packet's world, a double: the route bot, bots 3 and 4 are known (4 holds no shared statement and
@@ -1746,7 +1899,7 @@ void OpenRows()
     Check(InstallTestAbilities(), "the plain double installs again");
 }
 
-int main()
+int main(int argc, char** argv)
 {
     if (!InstallTestAbilities())  // LC3: the acts and topics are the installed index's.
     {
@@ -1755,6 +1908,11 @@ int main()
     }
     try
     {
+        if (argc > 1 && std::string(argv[1]) == "wire")
+        {
+            PrintWire();
+            return 0;
+        }
         IdentityAndTerminal();
         ExpiryAndScope();
         Schemas();
@@ -1762,6 +1920,7 @@ int main()
         Topics();
         Watches();
         Stores();
+        PastEvents();
         Catalogue();
         Stepped();
         SteppedResults();

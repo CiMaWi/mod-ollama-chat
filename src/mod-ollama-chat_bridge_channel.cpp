@@ -435,11 +435,32 @@ bool TopicEntry(PlayerbotBridge::BotStateTopic topic, StateEntry const& entry, J
     return false;
 }
 
+// LC20c: one participant of a past event with its fixed keys; false when its name or guid is unusable.
+bool PastPerson(PlayerbotBridge::PastParticipant const& who, Json& value)
+{
+    auto const name = TopicText(who.name, ChannelMaxTopicName);
+    if (!who.guid || name.empty())
+        return false;
+    Json traits = Json::array();
+    for (auto const& trait : who.traits)
+    {
+        if (traits.size() >= MaxTraitWords)
+            break;
+        if (auto word = WireText(trait, MaxTraitBytes))
+            traits.push_back(std::move(*word));
+    }
+    value = {{"guid", std::to_string(who.guid)}, {"name", name}, {"traits", std::move(traits)}};
+    if (auto const colour = TopicText(who.colour, PastRules::MAX_COLOUR_BYTES); !colour.empty())
+        value["colour"] = colour;
+    return true;
+}
+
 // LC3: what this channel takes beyond the old wire, listed in its catalogue answer (not part of the hash). LC10:
 // `facts`, the module sends input.facts, input.traits and the new state keys (around, servant, mount, deeds). LC20b:
 // `past`, the channel takes the store packet (background.set, background.revise, colour.set). LC25b: `route`, the
-// module asks who reacts to a line.
-constexpr char const* ChannelAbilities[] = {"catalogue", "names", "steps", "facts", "past", "route"};
+// module asks who reacts to a line. LC20c: `past_read`, the module sends facts.before and the history's event keys and
+// answers past_event.
+constexpr char const* ChannelAbilities[] = {"catalogue", "names", "steps", "facts", "past", "route", "past_read"};
 static_assert(MaxStateDeedBytes == ChannelMaxTopicText, "a deed on the wire is a whole record topic sentence");
 
 std::string Hex16(uint64_t value)
@@ -739,6 +760,16 @@ ChannelError ChannelPolicy::Receive(std::string const& body, WorldScope const& c
                     query.place = Place(json.at(argument.front().name));
                 query.kind = QueryKind::BotState;
             }
+            else if (kind == "past_event")
+            {
+                if (!Exact(json, {"version", "instance", "provider", "epoch", "requestId", "deadlineUnixMs", "type",
+                                  "controllerGuid", "botGuid", "query", "eventId"}))
+                    return ChannelError::Invalid;
+                query.kind = QueryKind::PastEvent;
+                query.eventId = static_cast<uint32_t>(Integer(json.at("eventId"), UINT32_MAX));
+                if (!query.eventId)
+                    return ChannelError::Invalid;
+            }
             else
             {
                 // LC3: the catalogue takes observable_group's keys; it is plain data and names no unit.
@@ -914,6 +945,59 @@ ChannelError ChannelPolicy::FinishTopic(ChannelEnvelope const& envelope, WorldSc
         auto encoded = json.dump();
         if (encoded.size() > MaxResponseBytes)
             return ChannelError::TooLarge;
+        _requests.at(envelope.requestId).terminal = true;
+        body = std::move(encoded);
+        return ChannelError::None;
+    }
+    catch (std::exception const&)
+    {
+        return ChannelError::Invalid;
+    }
+}
+
+ChannelError ChannelPolicy::FinishPastEvent(ChannelEnvelope const& envelope, WorldScope const& current,
+                                            PlayerbotBridge::PastEvent const& event, Clock now, std::string& body)
+{
+    body.clear();
+    if (!Current(envelope, current, now) || _requests.at(envelope.requestId).work != ChannelWork::Query)
+        return ChannelError::Stale;
+    try
+    {
+        auto const text = TopicText(event.text, ChannelMaxTopicText);
+        if (!event.eventId || !Word(event.kind) || text.empty())
+            return FinishFailure(envelope, ChannelFailure::Unavailable, current, now, body);
+        auto json = EnvelopeJson(envelope, "query.result");
+        json["event"] = {{"eventId", event.eventId},
+                         {"kind", event.kind},
+                         {"text", text},
+                         {"daysAgo", event.daysAgo},
+                         {"participants", Json::array()}};
+        std::size_t bytes = json.dump().size();
+        Json people = Json::array();
+        std::set<uint64_t> guids;
+        std::set<std::string> names;
+        for (auto const& who : event.participants)
+        {
+            if (people.size() >= ChannelMaxStoreRows)  // One colour.set row each.
+                break;
+            Json value;
+            bool const usable = PastPerson(who, value);
+            // The asking bot comes first; without it the event is not this bot's to tell.
+            if (people.empty() && (!usable || who.guid != current.botGuid))
+                break;
+            if (!usable || guids.contains(who.guid) || names.contains(value.at("name").get<std::string>()))
+                continue;
+            bytes += value.dump().size() + (people.empty() ? 0 : 1);
+            if (bytes > MaxResponseBytes)
+                break;
+            guids.insert(who.guid);
+            names.insert(value.at("name").get<std::string>());
+            people.push_back(std::move(value));
+        }
+        if (people.empty())
+            return FinishFailure(envelope, ChannelFailure::Unavailable, current, now, body);
+        json["event"]["participants"] = std::move(people);
+        auto encoded = json.dump();
         _requests.at(envelope.requestId).terminal = true;
         body = std::move(encoded);
         return ChannelError::None;

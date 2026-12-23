@@ -317,6 +317,13 @@ ChannelError WorldChannel::Read(Binding const& binding, ChannelEnvelope const& e
                    ? _policy.FinishTopic(envelope, ticket.scope, query.topic, entries, _clock(), body)
                    : unavailable();
     }
+    if (query.kind == QueryKind::PastEvent)
+    {
+        PlayerbotBridge::PastEvent event;
+        return _source && _source->ReadPast(ticket, query.eventId, event)
+                   ? _policy.FinishPastEvent(envelope, ticket.scope, event, _clock(), body)
+                   : unavailable();
+    }
     std::vector<Participant> units;
     return _source && FilteredQueryAdapter(*_source).Units(ticket, binding.guard, units)
                ? _policy.FinishQuery(envelope, ticket.scope, units, _clock(), body)
