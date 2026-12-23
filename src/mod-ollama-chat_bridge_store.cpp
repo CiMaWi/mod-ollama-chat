@@ -2,7 +2,9 @@
 
 #include "BotPastMgr.h"
 #include "BotRecordMgr.h"
+#include "CharacterCache.h"
 #include "ObjectGuid.h"
+#include "PlayerbotAIConfig.h"
 #include "RandomPlayerbotMgr.h"
 #include "mod-ollama-chat_bridge_channel.h"
 #include "mod-ollama-chat_dispatch.h"
@@ -16,9 +18,11 @@ class BridgeStoreWorld final : public OllamaBridge::StoreWorld
 public:
     bool Known(uint64_t botGuid) override
     {
+        // By its account: IsRandomBot is false for a bot that is offline, and a circle or an event has such bots
         ObjectGuid const guid(botGuid);
-        return guid.IsPlayer() && (sRandomPlayerbotMgr.IsRandomBot(guid.GetCounter()) ||
-                                   sRandomPlayerbotMgr.IsAddclassBot(guid.GetCounter()));
+        uint32 const account = guid.IsPlayer() ? sCharacterCache->GetCharacterAccountIdByGuid(guid) : 0;
+        return account && (sPlayerbotAIConfig.IsInRandomAccountList(account) ||
+                           sRandomPlayerbotMgr.IsAddclassBot(guid.GetCounter()));
     }
 
     uint32_t SharedId(uint64_t botGuid, uint8_t ordinal) override
