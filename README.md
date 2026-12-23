@@ -22,9 +22,7 @@ reference only.
   (`OllamaChat.Bridge.Instance`, `Endpoint`, `Token`) is idle: it logs one line at config load, listens on no port,
   starts no workers and generates nothing. The wire format is `docs/bridge-channel-v1.md`.
 - **Replies to people.** When a player speaks in say, yell, party or a whisper, eligible bots may answer (say and yell
-  only when a bot is addressed); the reply chances, distances and the conversation governor decide who and how often.
-- **Embodiment.** Bots face whoever they answer, and mirror or counter emotes aimed at them (no bridge call).
-- **Roleplay voice.** Race and class voices and faction attitude shape the bridge's voice instruction.
+  only when a bot is addressed); the reply chances and distances decide who.
 
 ## Installation
 
@@ -42,7 +40,7 @@ Every option is documented in `conf/mod_ollama_chat.conf.dist`, which is the mod
 
 All commands need `SEC_ADMINISTRATOR` and also work from the console without the leading dot.
 
-- `.ollama reload`: reloads the module's configuration (and the roleplay voices) without a restart.
+- `.ollama reload`: reloads the module's configuration without a restart.
 - `.ollama status`: whether the bridge is configured or idle, dispatcher queue depth and workers, delivery and drop
   counters, governor state (including why replies were suppressed), and the last error. Run this first when bots go
   quiet.
@@ -54,22 +52,14 @@ Every bridge line has a cause the game accepted (a player's line, a fired watch,
 own limit where it arises, so a line is not paced or scored for repetition at delivery. One ceiling stays,
 `OllamaChat.RateLimit.GlobalPerMinute`: requests a minute over the whole server, asked once before the model.
 
-Only a real player's line in say, yell, party or a whisper opens a bridge request. The bot-to-bot brakes (the
-audience rule `OllamaChat.BotConversation.RequireRecentHuman`, the chain depth `MaxChainDepth` and `ChanceDecayPct`)
-stay in the governor for a later bot-to-bot step; no path reaches them now.
+Only a real player's line in say, yell, party or a whisper opens a bridge request. The audience
+rule for bots answering bots (`OllamaChat.BotConversation.RequireRecentHuman`) is still in the governor, but no path
+reaches it now.
 
 ## Roleplay Mode
 
-Off by default (`OllamaChat.Roleplay.Enable`). Gives each race a speech register and each class a worldview, as part
-of the bridge's voice instruction. `OllamaChat.Roleplay.Strictness` sets how strictly the instruction keeps a bot in
-character. `OllamaChat.Roleplay.CrossFactionGibberish` stops say/yell replies across factions. Voices can be
-overridden per server in the `mod_ollama_chat_voice` table.
-
-## Body Language
-
-- **Facing**: the bot turns toward whoever it answers, just before the line lands; skipped while moving, casting, in
-  combat, in flight, on a transport or teleporting.
-- **Emote reactions**: bots mirror (a wave gets a wave) or counter (a flex gets a laugh) emotes aimed at them.
+Off by default (`OllamaChat.Roleplay.Enable`). `OllamaChat.Roleplay.CrossFactionGibberish` stops say/yell replies across
+factions. How a bot speaks (race, class, attitude) is the bridge's part, not the module's.
 
 ## Threading Model
 
@@ -92,11 +82,9 @@ Cause turns need the bridge's API engine (the subscription engine refuses them).
 
 ## Stored data
 
-The direct path's tables (`mod_ollama_chat_personality`, `mod_ollama_chat_personality_templates`,
-`mod_ollama_chat_history`, `mod_ollama_chat_bot_player_sentiments`, `mod_ollama_chat_memories`,
-`mod_ollama_chat_relationships`) keep their SQL files and rows, but nothing reads or writes them any more.
-`mod_ollama_chat_voice` (roleplay voices) is still read at startup. The persona card table is dropped by
-`data/sql/characters/updates/2026_11_18_drop_persona_cards.sql`.
+The module reads and writes no table and keeps no rows of a character. The SQL files of its former tables stay in
+`data/sql/characters/base`; two updates drop them again: `2026_11_18_drop_persona_cards.sql` (the persona cards) and
+`2026_12_22_drop_unread_chat_tables.sql` (the direct path's and the roleplay voices' tables).
 
 ## License
 

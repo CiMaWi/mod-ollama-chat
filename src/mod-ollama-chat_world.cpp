@@ -1,66 +1,14 @@
 #include "mod-ollama-chat_world.h"
 #include "mod-ollama-chat_dispatch.h"
 
-#include "AreaDefines.h"
 #include "Channel.h"
-#include "Map.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
 
-#include "WorldSession.h"
-
 #include "PlayerbotAI.h"
-#include "PlayerbotMgr.h"
-#include "TestPlayer.h"
 
-bool OllamaIsBotPlayer(Player* player)
-{
-    if (!player)
-        return false;
-
-    // Correct from session construction, unlike the AI lookup below. mod-playerbots' headless test player stands
-    // in for a real player's client, so it is judged like one.
-    if (WorldSession* session = player->GetSession())
-    {
-        if (session->IsHeadless() && !TestPlayerMgr::Instance().IsTestPlayer(player))
-            return true;
-    }
-
-    PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(player);
-    return ai && ai->IsBotAI();
-}
-
-std::string OllamaContinentName(Player* player)
-{
-    Map* map = player ? player->GetMap() : nullptr;
-    if (!map)
-        return "UnknownMap";
-
-    // The Burning Crusade starting zones sit on Outland's map but belong to
-    // the old continents in the fiction, which is what a character would say.
-    if (map->GetId() == MAP_OUTLAND)
-    {
-        switch (player->GetZoneId())
-        {
-            case AREA_EVERSONG_WOODS:
-            case AREA_GHOSTLANDS:
-            case AREA_SILVERMOON_CITY:
-            case AREA_ISLE_OF_QUEL_DANAS:
-                return "Eastern Kingdoms";
-
-            case AREA_AZUREMYST_ISLE:
-            case AREA_BLOODMYST_ISLE:
-            case AREA_THE_EXODAR:
-                return "Kalimdor";
-
-            default:
-                break;
-        }
-    }
-
-    return map->GetMapName();
-}
+bool OllamaIsRealPlayer(Player* player) { return IsPersonPlayer(player); }
 
 void OllamaWorldSnapshot::Build()
 {
@@ -76,7 +24,7 @@ void OllamaWorldSnapshot::Build()
         if (!player || !player->IsInWorld())
             continue;
 
-        if (OllamaIsBotPlayer(player))
+        if (!OllamaIsRealPlayer(player))
             continue;
 
         realPlayers.push_back(player);
@@ -125,21 +73,5 @@ bool OllamaGroupHasRealPlayer(Player* who)
         if (OllamaIsRealPlayer(ref->GetSource()))
             return true;
 
-    return false;
-}
-
-bool OllamaWorldSnapshot::RealPlayerInZoneAndFaction(Player* who) const
-{
-    if (!who)
-        return false;
-
-    for (Player* player : realPlayers)
-    {
-        if (player == who)
-            continue;
-        if (player->GetTeamId() == who->GetTeamId() &&
-            player->GetZoneId() == who->GetZoneId())
-            return true;
-    }
     return false;
 }

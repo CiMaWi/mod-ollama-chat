@@ -237,15 +237,6 @@
             "success": "PASS \\d+ production world-policy checks"
         },
         {
-            "file": "chat-delete-selftest.cpp",
-            "includes": [
-                "src",
-                "../mod-playerbots/src/Bot",
-                "deps"
-            ],
-            "success": "PASS \\d+ chat delete checks"
-        },
-        {
             "file": "dispatch-bridge-selftest.cpp",
             "includes": [
                 "tests/doubles",
@@ -288,16 +279,6 @@
                 "deps"
             ],
             "success": "\\d+ reply split checks passed"
-        },
-        {
-            "file": "trait-words-selftest.cpp",
-            "includes": [
-                "src",
-                "../mod-playerbots/src/Bot",
-                "deps",
-                "{playerbots}/src/Ai/World/Rpg"
-            ],
-            "success": "PASS: \\d+ checks passed"
         },
         {
             "file": "client-text-selftest.cpp",

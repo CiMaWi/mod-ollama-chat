@@ -4,7 +4,6 @@
 #include "mod-ollama-chat_api.h"
 #include "mod-ollama-chat_bridge_listener.h"
 #include "mod-ollama-chat_dispatch.h"
-#include "mod-ollama-chat_roleplay.h"
 
 // --------------------------------------------
 // Distance/Range Configuration
@@ -45,53 +44,20 @@ uint32_t g_DispatchWorkerThreads  = 4;
 uint32_t g_MaxQueueDepth          = 64;
 
 // --------------------------------------------
-// Response post-processing
-// --------------------------------------------
-uint32_t g_MaxReplyLength                = 240;
-
-// --------------------------------------------
 // Conversation governor
 // --------------------------------------------
-uint8_t  g_MaxChainDepth                 = 3;
-uint32_t g_ChainChanceDecayPct           = 50;
 bool     g_RequireRecentHuman            = true;
 uint32_t g_HumanWindowSeconds            = 120;
-uint32_t g_BotCooldownSeconds            = 45;
-uint32_t g_ScopeCooldownSeconds          = 15;
 uint32_t g_DirectAddressGroupSize        = 5;
 uint32_t g_ConversationWindowSeconds     = 180;
 uint32_t g_DirectAddressReplyChance      = 95;
-uint32_t g_ScopeMessagesPerMinute        = 8;
 uint32_t g_GlobalMessagesPerMinute       = 40;
-uint32_t g_BotHistorySize                = 12;
-uint32_t g_ScopeHistorySize              = 30;
-float    g_RepetitionSimilarityThreshold = 0.72f;
-uint32_t g_RepetitionWindowSeconds       = 1800;
-uint32_t g_OpenerHistorySize             = 8;
 
 // --------------------------------------------
 // Roleplay mode
 // --------------------------------------------
-bool        g_RoleplayEnable               = false;
-uint8_t     g_RoleplayStrictness           = 1;
-bool        g_RoleplayUseRaceVoice         = true;
-bool        g_RoleplayUseClassVoice        = true;
-bool        g_RoleplayFactionAttitude      = true;
+bool        g_RoleplayEnable                = false;
 bool        g_RoleplayCrossFactionGibberish = true;
-
-// --------------------------------------------
-// Embodiment
-// --------------------------------------------
-bool        g_EnableBotFacing              = true;
-bool        g_EnableBotEmotes              = true;
-uint32_t    g_StateEmoteDurationMs         = 15000;
-uint32_t    g_BotExpressionDelayMs         = 400;
-float       g_BotFacingMaxDistance         = 40.0f;
-bool        g_EnableEmoteReactions         = true;
-uint32_t    g_EmoteReplyChance             = 60;
-uint32_t    g_EmoteReplyMirrorWeight       = 55;
-uint32_t    g_EmoteReplyCounterWeight      = 30;
-uint32_t    g_EmoteReactionCooldownSeconds = 20;
 
 // --------------------------------------------
 // Channel Disable Settings
@@ -142,47 +108,17 @@ void LoadOllamaChatConfig()
     g_DispatchWorkerThreads = sConfigMgr->GetOption<uint32_t>("OllamaChat.WorkerThreads", 4);
     g_MaxQueueDepth                   = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxQueueDepth", 64);
 
-    // --- Response pipeline ----------------------------------------------
-    g_MaxReplyLength                  = sConfigMgr->GetOption<uint32_t>("OllamaChat.MaxReplyLength", 240);
-
     // --- Conversation governor -------------------------------------------
-    g_MaxChainDepth                   = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.MaxChainDepth", 3));
-    g_ChainChanceDecayPct             = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.ChanceDecayPct", 50);
     g_RequireRecentHuman              = sConfigMgr->GetOption<bool>("OllamaChat.BotConversation.RequireRecentHuman", true);
     g_HumanWindowSeconds              = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotConversation.HumanWindowSeconds", 120);
-    g_BotCooldownSeconds              = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.PerBotSeconds", 45);
-    g_ScopeCooldownSeconds            = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.PerScopeSeconds", 15);
     g_DirectAddressGroupSize          = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.DirectAddressGroupSize", 5);
     g_ConversationWindowSeconds       = sConfigMgr->GetOption<uint32_t>("OllamaChat.Cooldown.ConversationWindowSeconds", 180);
     g_DirectAddressReplyChance        = sConfigMgr->GetOption<uint32_t>("OllamaChat.DirectAddressReplyChance", 95);
-    g_ScopeMessagesPerMinute          = sConfigMgr->GetOption<uint32_t>("OllamaChat.RateLimit.ScopePerMinute", 8);
     g_GlobalMessagesPerMinute         = sConfigMgr->GetOption<uint32_t>("OllamaChat.RateLimit.GlobalPerMinute", 40);
-    g_BotHistorySize                  = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.BotHistorySize", 12);
-    g_ScopeHistorySize                = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.ScopeHistorySize", 30);
-    g_RepetitionSimilarityThreshold   = sConfigMgr->GetOption<float>("OllamaChat.Repetition.SimilarityThreshold", 0.72f);
-    g_RepetitionWindowSeconds         = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.WindowSeconds", 1800);
-    g_OpenerHistorySize               = sConfigMgr->GetOption<uint32_t>("OllamaChat.Repetition.OpenerHistorySize", 8);
 
     // --- Roleplay --------------------------------------------------------
     g_RoleplayEnable                  = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.Enable", false);
-    g_RoleplayStrictness              = static_cast<uint8_t>(sConfigMgr->GetOption<uint32_t>("OllamaChat.Roleplay.Strictness", 1));
-    g_RoleplayUseRaceVoice            = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.UseRaceVoice", true);
-    g_RoleplayUseClassVoice           = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.UseClassVoice", true);
-    g_RoleplayFactionAttitude         = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.FactionAttitude", true);
     g_RoleplayCrossFactionGibberish   = sConfigMgr->GetOption<bool>("OllamaChat.Roleplay.CrossFactionGibberish", true);
-
-    // --- Embodiment ------------------------------------------------------
-    g_EnableBotFacing                 = sConfigMgr->GetOption<bool>("OllamaChat.EnableBotFacing", true);
-    g_EnableBotEmotes                 = sConfigMgr->GetOption<bool>("OllamaChat.EnableBotEmotes", true);
-    g_StateEmoteDurationMs            = sConfigMgr->GetOption<uint32_t>("OllamaChat.StateEmoteDurationMs", 15000);
-
-    g_BotExpressionDelayMs            = sConfigMgr->GetOption<uint32_t>("OllamaChat.BotExpressionDelayMs", 400);
-    g_BotFacingMaxDistance            = sConfigMgr->GetOption<float>("OllamaChat.Facing.MaxDistance", 40.0f);
-    g_EnableEmoteReactions            = sConfigMgr->GetOption<bool>("OllamaChat.EnableEmoteReactions", true);
-    g_EmoteReplyChance                = sConfigMgr->GetOption<uint32_t>("OllamaChat.EmoteReplyChance", 60);
-    g_EmoteReplyMirrorWeight          = sConfigMgr->GetOption<uint32_t>("OllamaChat.EmoteReply.MirrorWeight", 55);
-    g_EmoteReplyCounterWeight         = sConfigMgr->GetOption<uint32_t>("OllamaChat.EmoteReply.CounterWeight", 30);
-    g_EmoteReactionCooldownSeconds    = sConfigMgr->GetOption<uint32_t>("OllamaChat.EmoteReply.CooldownSeconds", 20);
 
     // Typing Simulation
     g_EnableTypingSimulation          = sConfigMgr->GetOption<bool>("OllamaChat.EnableTypingSimulation", false);
@@ -218,7 +154,6 @@ OllamaChatConfigWorldScript::OllamaChatConfigWorldScript() : WorldScript("Ollama
 void OllamaChatConfigWorldScript::OnStartup()
 {
     LoadOllamaChatConfig();
-    Roleplay_Load();
 }
 
 void OllamaChatConfigWorldScript::OnShutdown()
