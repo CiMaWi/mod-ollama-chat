@@ -770,6 +770,9 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
         (hearer && (addressed || wake || !cause.empty())) ||
         (IsOpenPlace(origin) && !addressed && !wake && cause.empty() && !hearer && routeReason.empty()))
         return false;
+    // In a battleground a bot answers persons and starts nothing itself
+    if (!cause.empty() && OnSide(bot))
+        return false;
     BindingCapture view;
     char const* why = nullptr;
     if (!BridgeCapture(bot->GetGUID().GetRawValue(), speaker->GetGUID().GetRawValue(), origin, view, &why, hearerGuid,

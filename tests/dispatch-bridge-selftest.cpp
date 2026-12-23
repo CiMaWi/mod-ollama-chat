@@ -3209,6 +3209,12 @@ void SideLineTests()
     fixture();
     Check(heard(text, SRC_WHISPER_LOCAL) == 44, "side: a whisper reaches a bot of the side");
 
+    fixture();
+    Check(!BridgeOpen(&players[3], &players[2], SRC_WHISPER_LOCAL, {}, "You just asked a player to join.", false, "key",
+                      nullptr, nullptr) &&
+              g_queue.empty(),
+          "side: a bot in a battleground starts no talk");
+
     // Who is not spoken to
     fixture();
     party.battleground = false;
