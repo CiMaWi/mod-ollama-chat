@@ -127,11 +127,6 @@ OllamaChat.DisableForGuild = 0
 #     Default:     0 (false)
 OllamaChat.DisableForParty = 0
 
-# OllamaChat.DisableRepliesInCombat
-#     Description: If true, a bot in combat does not react to an emote. A player's line always reaches it.
-#     Default:     1
-OllamaChat.DisableRepliesInCombat = 1
-
 # --------------------------------------------
 # TYPING SIMULATION
 # --------------------------------------------
