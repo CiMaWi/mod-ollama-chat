@@ -320,7 +320,9 @@ bool PrepareBridge(Completion& c)
         if (g_TypingSimulationMaxDelay)
             delayMs = std::min(delayMs, static_cast<uint64_t>(g_TypingSimulationMaxDelay));
     }
-    delayMs = std::min(delayMs, static_cast<uint64_t>(MaxLifetimeMs));
+    // Typed within the turn's life, or the due capture would drop the line
+    int64_t const left = RemainingMs(c.request.bridgeTicket.request.deadline, Now()) - 250;
+    delayMs = std::min(delayMs, static_cast<uint64_t>(std::max<int64_t>(left, 0)));
     c.deliverAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(delayMs);
     c.bridgePrepared = true;
     return true;

@@ -920,6 +920,8 @@ void TerminalTests()
     done = Finish();
     g_EnableTypingSimulation = true;
     Check(PrepareBridge(done) && done.deliverAt > Clock::now(), "typing staged without sleep");
+    auto const typedUntil = done.deliverAt - Clock::now();
+    Check(typedUntil <= std::chrono::milliseconds(750), "typing ends before the turn's deadline");
     auto later = OllamaBridge::Now();
     later.unixMs += 1001;
     later.steadyMs += 1001;
