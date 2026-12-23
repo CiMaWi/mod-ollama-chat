@@ -932,7 +932,7 @@ ChannelError ChannelPolicy::FinishTopic(ChannelEnvelope const& envelope, WorldSc
                 continue;
             auto encoded = value.dump();
             auto const size = encoded.size() + (list.empty() ? 0 : 1);
-            if (!seen.insert(std::move(encoded)).second)
+            if (topic != PlayerbotBridge::BotStateTopic::Inventory && !seen.insert(std::move(encoded)).second)
                 continue;
             if (bytes + size > ChannelMaxTopicBytes)
                 break;

@@ -569,6 +569,11 @@ void Topics()
               entries.at(19).at("where") == "bag" && entries.at(1).at("count") == 1000,
           "inventory values bounded and named");
 
+    std::vector<StateEntry> const twice{{"Linen Cloth", "bag", 1, 20}, {"Linen Cloth", "bag", 1, 20},
+                                        {"Copper Ring", "equipped", 1, 1}, {"Copper Ring", "equipped", 1, 1}};
+    Check(Topic(f, "inv-twice", BotStateTopic::Inventory, twice).size() == 4,
+          "two equal stacks and a worn pair are two entries each");
+
     // Quests: the row's limit of entries, done never above needed.
     std::vector<StateEntry> quests{{"Odd status", "abandoned", 1, 2}};
     for (int i = 0; i < 50; ++i)
