@@ -443,10 +443,8 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
         return drop("not_in_group");
     if (!SharesPlace(bot, speaker, source, place))
         return drop("not_in_place");
-    // Descriptive only, never a gate: the speaker is the bot's master, or the leader of a masterless grouped bot.
-    Player* master = ai->GetMaster();
-    bool const speakerControlsBot =
-        master ? master == speaker : group && group->GetLeaderGUID().GetRawValue() == speakerGuid;
+    // Descriptive only, never a gate (groups-3 GC4: playerbots says whom the bot follows).
+    bool const speakerControlsBot = PlayerbotBridge::FollowedBy(bot) == speakerGuid;
 
     auto const selected = OllamaDispatch_BridgeWorld().Selected();
     if (selected.epoch.empty())
