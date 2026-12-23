@@ -741,7 +741,7 @@ void Topics()
     Check(entries.at(0).at("name") == std::string(64, 'x'), "name cut at 64 bytes");
     Check(entries.at(1).at("name").get<std::string>().size() == 63, "name cut on a character boundary");
 
-    // Worst case per topic stays inside 8 KB without the byte cut.
+    // Worst case per topic stays inside 16 KB without the byte cut.
     for (std::size_t t = 0; t < StateTopicCount; ++t)
     {
         auto const topic = static_cast<BotStateTopic>(t);
