@@ -1,6 +1,9 @@
 #!/bin/bash
 set -e
 
+# grep -P needs a UTF-8 locale; Git Bash sets none by default.
+export LC_ALL=C.UTF-8
+
 echo "Codestyle check script:"
 echo
 
@@ -13,7 +16,10 @@ declare -A singleLineRegexChecks=(
 for check in ${!singleLineRegexChecks[@]}; do
     echo "  Checking RegEx: '${check}'"
 
-    if grep -P -r -I -n ${check} src; then
+    status=0
+    grep -P -r -I -n "${check}" src || status=$?
+    # 1 is "no match"; 0 is a finding, anything else means grep could not check.
+    if [ "$status" -ne 1 ]; then
         echo
         echo "${singleLineRegexChecks[$check]}"
         exit 1
@@ -28,7 +34,10 @@ declare -A multiLineRegexChecks=(
 for check in ${!multiLineRegexChecks[@]}; do
     echo "  Checking RegEx: '${check}'"
 
-    if grep -Pzo -r -I ${check} src; then
+    status=0
+    grep -Pzo -r -I "${check}" src || status=$?
+    # 1 is "no match"; 0 is a finding, anything else means grep could not check.
+    if [ "$status" -ne 1 ]; then
         echo
         echo
         echo "${multiLineRegexChecks[$check]}"
