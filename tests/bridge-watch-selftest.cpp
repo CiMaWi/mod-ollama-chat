@@ -135,6 +135,16 @@ void Admission()
     Check(table.Clear(1) && !table.Find(1) && !table.Clear(1) && table.Counters() == counters,
           "admit: none clears the bot's watch without counting");
 
+    // The tool arms some seconds after the player's line: the longest wait is still one the bot may promise
+    WatchTable late;
+    WatchRoute const answer{0, start.unixMs - 4000};
+    int64_t const longest = start.unixMs + 600000;
+    Check(late.Arm(Make(1, WatchCondition::Time), answer, idle, longest, start) == CommandRefusal::None,
+          "late: the longest wait on the player's own line");
+    Check(late.Arm(Make(2, WatchCondition::Time), {1, answer.originUnixMs}, idle, longest, start) ==
+              CommandRefusal::PutOff,
+          "late: a wake's own wait keeps the cap after the player's line");
+
     // LC.38: one watch per bot and no fixed count: 200 bots arm, and a second arm replaces the bot's watch.
     WatchTable many;
     for (uint64_t bot = 1; bot <= 200; ++bot)

@@ -300,6 +300,10 @@ OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
         bool Known(uint64_t) override { return false; }
         uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
         bool InEvent(uint64_t, uint32_t) override { return false; }
+        PastRules::Refusal Check(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
+        {
+            return PastRules::Refusal::Missing;
+        }
         PastRules::Refusal Apply(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
         {
             return PastRules::Refusal::Missing;
@@ -916,6 +920,8 @@ void TerminalTests()
     done = Finish();
     g_EnableTypingSimulation = true;
     Check(PrepareBridge(done) && done.deliverAt > Clock::now(), "typing staged without sleep");
+    auto const typedUntil = done.deliverAt - Clock::now();
+    Check(typedUntil <= std::chrono::milliseconds(750), "typing ends before the turn's deadline");
     auto later = OllamaBridge::Now();
     later.unixMs += 1001;
     later.steadyMs += 1001;
@@ -1108,6 +1114,20 @@ void AnnounceTests()
     offer(Kind::Answer, OllamaStarters::ANNOUNCE_MS + 1);
     OllamaChat_BridgeStarters();
     Check(g_queue.empty() && starterRows == std::vector<std::string>{"unheard"}, "GR28b: one that ran out is unheard");
+
+    // One that needs somebody between maps waits like a busy one, and is written as unheard when it runs out
+    starterRows.clear();
+    for (std::size_t const away : {std::size_t{1}, std::size_t{0}})
+    {
+        players[away].inWorld = false;
+        offer(Kind::Answer, 0);
+        OllamaChat_BridgeStarters();
+        Check(g_queue.empty() && starterRows.empty(), "an announcement waits for a loading screen");
+        players[away].inWorld = true;
+        OllamaChat_BridgeStarters();
+        Check(g_queue.size() == 1, "and is sent after it");
+        answerAll();
+    }
 
     // GR23a: a party member hears an announcement at any distance; chatter and a human's line keep the radius
     starterRows.clear();
