@@ -55,7 +55,6 @@ uint32_t g_TypingSimulationBaseDelay = 1000;     // 1000ms base delay
 uint32_t g_TypingSimulationDelayPerChar = 250;
 uint32_t g_TypingSimulationMaxDelay     = 8000;   // 250ms per character (4 chars/sec)
 
-
 void LoadOllamaChatConfig()
 {
     g_SayDistance                     = sConfigMgr->GetOption<float>("OllamaChat.SayDistance", 30.0f);

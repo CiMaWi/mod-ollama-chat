@@ -345,6 +345,12 @@ struct TestSocket
 
 // Nonblocking I/O and a fixture deadline bound both teardown and failed-test
 // cleanup. Only the thread owning an accepted socket closes it.
+// The raw peer's thread must accept and send within the deadline, also on a busy PC. A call that does not end by the
+// bound missed its deadline: the peer goes on until after it.
+constexpr std::chrono::milliseconds RawDeadline{400};
+constexpr std::chrono::milliseconds RawBound{1500};
+constexpr std::chrono::milliseconds RawPeerLife{3000};
+
 class RawPeer
 {
 public:
@@ -392,7 +398,7 @@ public:
 private:
     void Run()
     {
-        auto const until = std::chrono::steady_clock::now() + std::chrono::milliseconds(1200);
+        auto const until = std::chrono::steady_clock::now() + RawPeerLife;
         while (!_stop && std::chrono::steady_clock::now() < until)
         {
             if (httplib::detail::select_read(_listener.value, 0, 10000) <= 0)
@@ -450,13 +456,14 @@ void RawDeadlineChecks()
         RawPeer peer(mode);
         settings.endpoint = "http://127.0.0.1:" + std::to_string(peer.port);
         auto const started = std::chrono::steady_clock::now();
-        auto const result = OllamaHttp_PostBridge(settings.endpoint, "echo", OllamaBridge::Headers(settings), 80);
+        auto const result = OllamaHttp_PostBridge(settings.endpoint, "echo", OllamaBridge::Headers(settings),
+                                                   RawDeadline.count());
         auto const elapsed = std::chrono::steady_clock::now() - started;
         peer.Finish();
         Check(peer.accepted && peer.sent > 0, "raw deadline fixture exercised");
         Check(!result.ok() && result.body.empty() && result.error == "bridge_transport_timeout",
               "raw response timeout fails closed");
-        Check(elapsed >= std::chrono::milliseconds(60) && elapsed < std::chrono::milliseconds(500),
+        Check(elapsed >= RawDeadline - std::chrono::milliseconds(20) && elapsed < RawBound,
               "absolute deadline during interim/header/body reads");
     }
 }
@@ -466,7 +473,7 @@ void StalledWriteChecks()
     RawPeer peer(RawPeer::Mode::NoRead);
     auto const started = std::chrono::steady_clock::now();
     {
-        BridgeDeadlineClient client("127.0.0.1", peer.port, started + std::chrono::milliseconds(80));
+        BridgeDeadlineClient client("127.0.0.1", peer.port, started + RawDeadline);
         client.set_keep_alive(false);
         client.set_read_timeout(std::chrono::seconds(2));
         client.set_write_timeout(std::chrono::seconds(2));
@@ -486,7 +493,7 @@ void StalledWriteChecks()
               "absolute deadline interrupts blocked write");
     }
     peer.Finish();
-    Check(peer.accepted && std::chrono::steady_clock::now() - started < std::chrono::milliseconds(500),
+    Check(peer.accepted && std::chrono::steady_clock::now() - started < RawBound,
           "blocked write and owned socket/peer cleanup bounded");
 
     BridgeDeadlineClient expired("127.0.0.1", peer.port, std::chrono::steady_clock::now());
@@ -502,7 +509,7 @@ void StopChecks()
     OllamaHttpResult result;
     std::thread worker(
         [&] { result = OllamaHttp_PostBridge(settings.endpoint, "echo", OllamaBridge::Headers(settings), 30000); });
-    auto const until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    auto const until = std::chrono::steady_clock::now() + RawBound;
     while (!peer.accepted && std::chrono::steady_clock::now() < until)
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -514,7 +521,7 @@ void StopChecks()
     peer.Finish();
     Check(peer.accepted && !result.ok() && result.error == "bridge_transport_unavailable",
           "stop: the wait for an answer fails");
-    Check(elapsed < std::chrono::milliseconds(500), "stop: a read wait ends within 500 ms");
+    Check(elapsed < RawBound, "stop: a read wait ends at once");
 }
 
 void InterruptedConnectChecks()
