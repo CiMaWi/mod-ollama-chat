@@ -320,7 +320,9 @@ bool PrepareBridge(Completion& c)
         if (g_TypingSimulationMaxDelay)
             delayMs = std::min(delayMs, static_cast<uint64_t>(g_TypingSimulationMaxDelay));
     }
-    delayMs = std::min(delayMs, static_cast<uint64_t>(MaxLifetimeMs));
+    // Typed within the turn's life, or the due capture would drop the line
+    int64_t const left = RemainingMs(c.request.bridgeTicket.request.deadline, Now()) - 250;
+    delayMs = std::min(delayMs, static_cast<uint64_t>(std::max<int64_t>(left, 0)));
     c.deliverAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(delayMs);
     c.bridgePrepared = true;
     return true;
@@ -396,6 +398,9 @@ bool PrepareBridge(Completion& c)
                 if (!OllamaGroupHasRealPlayer(bot))
                     return false;
                 return botAI->SayToRaid(text);
+
+            case SRC_BATTLEGROUND_LOCAL:
+                return !g_DisableForParty && OllamaSayToSide(bot, text);
 
             case SRC_YELL_LOCAL:
                 if (g_DisableForSayYell || !AnyoneInRange(bot, g_YellDistance))
@@ -665,6 +670,9 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
         case SRC_GENERAL_LOCAL:
             source = DispatchSource::Channel;
             break;
+        case SRC_BATTLEGROUND_LOCAL:
+            source = DispatchSource::Battleground;
+            break;
         default:
             return false;
     }
@@ -883,6 +891,7 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
     if (!g_Enable)
         return;  // Disabled: nothing else (OnUpdate calls this tick in that state too).
     // Bounded independent reverse lane; no HTTP, waits or generation-worker dependency.
+    g_bridgeListener.Tend();
     g_bridgeChannel.Update(&phase);
     // DS.14 (c), J6e-c: watches, post-map-join, at most every 500 ms and nothing at all while none exists.
     if (g_bridgeChannel.Watches().Due(OllamaBridge::Now()))

@@ -33,6 +33,7 @@ inline bool BridgeTakes(ChatChannelSourceLocal source, uint32_t channelId)
         case SRC_SAY_LOCAL:
         case SRC_YELL_LOCAL:
         case SRC_GUILD_LOCAL:
+        case SRC_BATTLEGROUND_LOCAL:
             return true;
         case SRC_GENERAL_LOCAL:
             return channelId == GENERAL_CHANNEL || channelId == TRADE_CHANNEL || channelId == LOCAL_DEFENSE_CHANNEL;
@@ -53,6 +54,7 @@ inline bool BridgeCommandLine(ChatChannelSourceLocal source, std::string const& 
 // whisper, a named bot, the only listener); otherwise the router is asked, and its names are submitted when it
 // answers. language (Language): who does not understand a say, yell or channel line is no listener. A guild or channel
 // line (place) reaches those of the bots who are in that guild or channel, and the bots the speaker talked with lately.
+// A battleground line goes to one bot of the side (OllamaRouter::RankSide), so the router is never asked.
 void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t language, std::string const& text,
                  std::vector<Player*> const& bots, OllamaBridge::ChannelPlace const& place = {});
 
