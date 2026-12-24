@@ -21,7 +21,7 @@ namespace OllamaBridge
 enum class DispatchSource : uint8_t;  // bridge_world.h; a watch stores the value only.
 
 constexpr int64_t WatchMinMs = 5000;       // Shortest wait: untilUnixMs - now.
-constexpr int64_t WatchMaxMs = 600000;     // Longest wait, and the whole chain's cap after the player's line.
+constexpr int64_t WatchMaxMs = 600000;     // Longest wait, and a later wait's cap after the player's line.
 constexpr uint8_t WatchMaxDepth = 3;       // Wakes in one chain.
 constexpr int64_t WatchScanMs = 500;       // Scan interval of the post-map-join update.
 constexpr int64_t WatchSettleMs = 1000;    // An observation counts only this long after arming.
@@ -267,7 +267,7 @@ private:
             return CommandRefusal::WaitTooShort;
         if (wait > WatchMaxMs)
             return CommandRefusal::WaitTooLong;
-        if (route.depth >= WatchMaxDepth || untilUnixMs > route.originUnixMs + WatchMaxMs)
+        if (route.depth >= WatchMaxDepth || (route.depth > 0 && untilUnixMs > route.originUnixMs + WatchMaxMs))
             return CommandRefusal::PutOff;
         if (watch.condition == WatchCondition::CombatEnd && !facts.inCombat)
             return CommandRefusal::NotFighting;

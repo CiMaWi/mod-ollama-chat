@@ -61,6 +61,8 @@ public:
     bool Configure(bool enabled, uint32_t port, std::string token);
     // Bounded: waiting handlers are answered inactive at once, then every listener thread is joined.
     void Stop();
+    // World thread, each tick: starts a listener again whose accept loop ended by itself.
+    void Tend();
     bool Running() const;
     uint32_t Port() const;
     uint64_t Starts() const;

@@ -574,7 +574,7 @@ enum class Refused : uint8_t
 {
     No,
     Pending,  // a cause turn or a bot's line met a conversation that still waits for an answer
-    Range,    // a cause turn's listener is out of hearing
+    Range,    // a cause turn's listener is out of hearing, or somebody it needs is between maps or offline
     Ceiling   // the server's lines per minute are used up; the caller counts it
 };
 
@@ -776,7 +776,9 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     if (!BridgeCapture(bot->GetGUID().GetRawValue(), speaker->GetGUID().GetRawValue(), origin, view, &why, hearerGuid,
                        announcement, place))
     {
-        if (refused && !cause.empty() && why && std::string_view(why) == "out_of_range")
+        std::string_view const reason = why ? why : "";
+        if (refused && !cause.empty() &&
+            (reason == "out_of_range" || reason == "audience" || reason == "disabled_or_offline"))
             *refused = Refused::Range;
         LogDrop(bot, origin, why);
         return false;
