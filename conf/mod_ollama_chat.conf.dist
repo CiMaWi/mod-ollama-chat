@@ -164,6 +164,8 @@ OllamaChat.TypingSimulationDelayPerChar = 250
 #    OllamaChat.WorkerThreads
 #        Size of the pool that performs bridge calls. Workers do HTTP and
 #        string work only; every reply is delivered on the world thread.
+#        Read when the workers start (at the first valid bridge settings); a
+#        later change needs a restart.
 #        Default: 4
 OllamaChat.WorkerThreads = 4
 

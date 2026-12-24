@@ -470,6 +470,9 @@ bool DispatchGuardCurrent(WorldTicket const& ticket, DispatchGuard const& captur
     if (current.source == DispatchSource::Party)
         return current.groupGuid && current.groupGuid == captured.groupGuid && current.nonRaid && captured.nonRaid &&
                ticket.scope.channel == "party";
+    if (current.source == DispatchSource::Battleground &&
+        (!current.groupGuid || current.groupGuid != captured.groupGuid))
+        return false;
     return ticket.scope.channel == "direct";
 }
 
@@ -482,7 +485,9 @@ bool SameScopeAndAudience(BindingCapture const& bound, BindingCapture const& cur
            was.scope.controllerGuid == now.scope.controllerGuid && was.scope.channel == now.scope.channel &&
            was.scope.contextId == now.scope.contextId && was.source == now.source && was.place == now.place &&
            was.speakerGuid == now.speakerGuid &&
-           (was.source != DispatchSource::Party || was.groupGuid == now.groupGuid) && was.audience == now.audience;
+           ((was.source != DispatchSource::Party && was.source != DispatchSource::Battleground) ||
+            was.groupGuid == now.groupGuid) &&
+           was.audience == now.audience;
 }
 
 TerminalAction DispatchTerminal(WorldOutcome outcome, bool addressedHuman)

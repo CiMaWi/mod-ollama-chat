@@ -569,6 +569,11 @@ void Topics()
               entries.at(19).at("where") == "bag" && entries.at(1).at("count") == 1000,
           "inventory values bounded and named");
 
+    std::vector<StateEntry> const twice{{"Linen Cloth", "bag", 1, 20}, {"Linen Cloth", "bag", 1, 20},
+                                        {"Copper Ring", "equipped", 1, 1}, {"Copper Ring", "equipped", 1, 1}};
+    Check(Topic(f, "inv-twice", BotStateTopic::Inventory, twice).size() == 4,
+          "two equal stacks and a worn pair are two entries each");
+
     // Quests: the row's limit of entries, done never above needed.
     std::vector<StateEntry> quests{{"Odd status", "abandoned", 1, 2}};
     for (int i = 0; i < 50; ++i)
@@ -1128,6 +1133,7 @@ struct StoreDouble : StoreWorld
     uint64_t const route;
     std::size_t applied = 0;
     PastRules::Refusal answer = PastRules::Refusal::None;
+    uint64_t refuses = 0;  // the bot whose rows the store itself refuses with `answer`
     explicit StoreDouble(uint64_t routeBot) : route(routeBot) {}
     bool Known(uint64_t bot) override { return bot == route || bot == 3 || bot == 4; }
     uint32_t SharedId(uint64_t bot, uint8_t ordinal) override
@@ -1138,10 +1144,14 @@ struct StoreDouble : StoreWorld
     {
         return (eventId == 50 && (bot == route || bot == 3)) || (eventId == 60 && bot == 3);
     }
+    PastRules::Refusal Check(StoreOp, uint32_t, StoreRow const& row) override
+    {
+        return row.botGuid == refuses ? answer : PastRules::Refusal::None;
+    }
     PastRules::Refusal Apply(StoreOp, uint32_t, StoreRow const&) override
     {
         ++applied;
-        return answer;
+        return PastRules::Refusal::None;
     }
 };
 
@@ -1283,6 +1293,12 @@ void Stores()
           "an event the route bot did not take part in is refused");
     Check(colour({row(bot, 0, line + "c")}, 50) == Reasons{"bound"} && world.applied == 8,
           "an oversize colour line is bound");
+    world.refuses = 3;
+    world.answer = PastRules::Refusal::Full;
+    Check(colour({row(bot, 0, "We held."), row(3, 0, "We held.")}, 50) == Reasons{"skipped", "bound"} &&
+              world.applied == 8,
+          "a row the store itself refuses leaves the whole write unwritten");
+    world.refuses = bot;
     world.answer = PastRules::Refusal::Minor;
     auto const minor = colour({row(bot, 0, "We held.")}, 50);
     world.answer = PastRules::Refusal::Missing;

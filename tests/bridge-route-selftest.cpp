@@ -321,6 +321,46 @@ void ReasonTests()
     request.input.routeReason = "bored";
     Check(!OllamaBridge::Build(Settings(), request, Start, body), "no word of its own");
 }
+
+// VB20b: the one bot of a side that answers a line in battleground chat
+void SideTests()
+{
+    struct State
+    {
+        bool isAlive = true;
+        bool isBusy = false;
+    };
+    struct Row
+    {
+        char const* line;
+        State aldric, bera, cale;  // The nearest last
+        uint64_t first;
+        char const* what;
+    };
+    State const free{}, dead{false, false}, fights{true, true};
+    Row const rows[] = {
+        {"To the mill!", free, free, free, 3, "the nearest answers"},
+        {"Aldric, to the mill!", free, free, free, 1, "a named one before the nearest"},
+        {"Bera and Aldric, to the mill!", dead, fights, free, 2, "the one named first, even in a fight"},
+        {"To the mill!", free, free, dead, 2, "the nearest is dead"},
+        {"To the mill!", free, dead, fights, 1, "the nearest free one"},
+        {"To the mill!", fights, dead, fights, 3, "nobody is free: the nearest"},
+        {"Doran, to the mill!", free, free, free, 3, "the name of nobody here names nobody"},
+    };
+    for (Row const& row : rows)
+    {
+        // Spoken with lately, the far one still does not come first
+        std::vector<Listener> side{Bot(1, "Aldric", 300.0f, 9000), Bot(2, "Bera", 200.0f), Bot(3, "Cale", 100.0f)};
+        State const states[] = {row.aldric, row.bera, row.cale};
+        for (std::size_t i = 0; i < side.size(); ++i)
+        {
+            side[i].isAlive = states[i].isAlive;
+            side[i].isBusy = states[i].isBusy;
+        }
+        RankSide(row.line, side);
+        Check(side.front().guid == row.first && side.size() == 3, row.what);
+    }
+}
 }  // namespace
 
 int main()
@@ -328,6 +368,7 @@ int main()
     try
     {
         ChoiceTests();
+        SideTests();
         NameTests();
         BoundTests();
         WaitingTests();

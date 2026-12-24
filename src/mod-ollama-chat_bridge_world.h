@@ -51,7 +51,8 @@ enum class DispatchSource : uint8_t
     Yell,
     Party,
     Guild,
-    Channel  // One of the built-in channels, DispatchGuard::place.
+    Channel,      // One of the built-in channels, DispatchGuard::place.
+    Battleground  // Said to the side's raid group.
 };
 
 // A line said to nobody in particular: unless it is addressed, a bot needs a reason to answer it.

@@ -96,6 +96,7 @@ struct Player : Unit
     uint32_t GetZoneId() const { return 12; }
     bool InBattleground() const { return false; }
     bool InArena() const { return false; }
+    bool IsAlive() const { return true; }
     bool combat = false;
     bool IsInCombat() const { return combat; }
     bool HasSkill(uint32_t) const { return false; }
@@ -113,6 +114,7 @@ struct Group
     std::array<uint64_t, 8> marks{};
     bool raid = false;
     bool isRaidGroup() const { return raid; }
+    bool isBGGroup() const { return false; }
     auto const& GetMemberSlots() const { return members; }
     ObjectGuid GetGUID() const { return ObjectGuid(99); }
     ObjectGuid GetLeaderGUID() const { return ObjectGuid(22); }
@@ -221,6 +223,10 @@ OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
         bool Known(uint64_t) override { return false; }
         uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
         bool InEvent(uint64_t, uint32_t) override { return false; }
+        PastRules::Refusal Check(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
+        {
+            return PastRules::Refusal::Missing;
+        }
         PastRules::Refusal Apply(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
         {
             return PastRules::Refusal::Missing;
@@ -260,6 +266,7 @@ OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, Ollama
 }
 bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
+bool OllamaSayToSide(Player*, std::string const&) { return false; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }
 void Governor_NoteRateBlocked() {}

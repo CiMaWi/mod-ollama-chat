@@ -133,7 +133,10 @@ struct Player : Unit
     uint8_t GetLevel() const { return 10; }
     uint32_t GetZoneId() const { return 12; }
     bool InBattleground() const { return false; }
-    bool InArena() const { return false; }
+    bool arena = false;
+    bool InArena() const { return arena; }
+    bool alive = true;
+    bool IsAlive() const { return alive; }
     bool combat = false;
     bool IsInCombat() const { return combat; }
     float GetDistance(Player* other) const { return std::abs(other->distance - distance); }
@@ -159,6 +162,8 @@ struct Group
     uint64_t leader = 22;
     bool raid = false;
     bool isRaidGroup() const { return raid; }
+    bool battleground = false;
+    bool isBGGroup() const { return battleground; }
     auto const& GetMemberSlots() const { return members; }
     ObjectGuid GetGUID() const { return ObjectGuid(guid); }
     ObjectGuid GetLeaderGUID() const { return ObjectGuid(leader); }
@@ -300,6 +305,10 @@ OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
         bool Known(uint64_t) override { return false; }
         uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
         bool InEvent(uint64_t, uint32_t) override { return false; }
+        PastRules::Refusal Check(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
+        {
+            return PastRules::Refusal::Missing;
+        }
         PastRules::Refusal Apply(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
         {
             return PastRules::Refusal::Missing;
@@ -379,6 +388,12 @@ OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, Ollama
 }
 bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
+std::vector<uint64_t> saidToSide;  // VB20b: who spoke in battleground chat, in order.
+bool OllamaSayToSide(Player* bot, std::string const& text)
+{
+    saidToSide.push_back(bot->guid);
+    return Routed(text);
+}
 void OllamaWorldSnapshot::Build()
 {
     guildsWithRealPlayer.clear();
@@ -916,6 +931,8 @@ void TerminalTests()
     done = Finish();
     g_EnableTypingSimulation = true;
     Check(PrepareBridge(done) && done.deliverAt > Clock::now(), "typing staged without sleep");
+    auto const typedUntil = done.deliverAt - Clock::now();
+    Check(typedUntil <= std::chrono::milliseconds(750), "typing ends before the turn's deadline");
     auto later = OllamaBridge::Now();
     later.unixMs += 1001;
     later.steadyMs += 1001;
@@ -1108,6 +1125,20 @@ void AnnounceTests()
     offer(Kind::Answer, OllamaStarters::ANNOUNCE_MS + 1);
     OllamaChat_BridgeStarters();
     Check(g_queue.empty() && starterRows == std::vector<std::string>{"unheard"}, "GR28b: one that ran out is unheard");
+
+    // One that needs somebody between maps waits like a busy one, and is written as unheard when it runs out
+    starterRows.clear();
+    for (std::size_t const away : {std::size_t{1}, std::size_t{0}})
+    {
+        players[away].inWorld = false;
+        offer(Kind::Answer, 0);
+        OllamaChat_BridgeStarters();
+        Check(g_queue.empty() && starterRows.empty(), "an announcement waits for a loading screen");
+        players[away].inWorld = true;
+        OllamaChat_BridgeStarters();
+        Check(g_queue.size() == 1, "and is sent after it");
+        answerAll();
+    }
 
     // GR23a: a party member hears an announcement at any distance; chatter and a human's line keep the radius
     starterRows.clear();
@@ -3148,6 +3179,120 @@ void PlaceLineTests()
     AdapterFixture();
 }
 
+// VB20b: battleground chat. One bot of the side answers a person's line, in battleground chat; a whisper to a bot of the
+// side is heard too, and every other raid stays shut.
+void SideLineTests()
+{
+    std::string const text = "Two of you to the mill, please.";
+    std::vector<Player*> const three{&players[0], &players[3], &players[4]};
+    auto const fixture = []
+    {
+        AdapterFixture();
+        OpenChannel();
+        secondBot = true;
+        for (std::size_t i = 3; i < std::size(players); ++i)
+            players[i].human = false;
+        party.members = {{ObjectGuid(11)}, {ObjectGuid(33)}, {ObjectGuid(44)}, {ObjectGuid(55)}};
+        party.raid = party.battleground = true;
+        // Far beyond a say, the last the nearest
+        players[0].distance = 300;
+        players[3].distance = 200;
+        players[4].distance = 100;
+        saidToSide.clear();
+        routerAsked.clear();
+    };
+    auto const heard = [&three](std::string const& line, ChatChannelSourceLocal source = SRC_BATTLEGROUND_LOCAL)
+    {
+        BridgeHeard(&players[2], source, LANG_COMMON, line,
+                    source == SRC_WHISPER_LOCAL ? std::vector<Player*>{&players[3]} : three);
+        return g_queue.size() == 1 && !g_queue[0].route ? g_queue[0].request.botGuid : 0;
+    };
+
+    Check(BridgeTakes(SRC_BATTLEGROUND_LOCAL, 0) && !BridgeTakes(SRC_RAID_LOCAL, 0) &&
+              BridgeCommandLine(SRC_BATTLEGROUND_LOCAL, "#follow"),
+          "side: battleground chat is taken, a raid's not, a command line is a command");
+    fixture();
+    Check(heard(text) == 55, "side: the nearest answers, however far, and no router is asked");
+    {
+        OllamaChatRequest const& request = g_queue[0].request;
+        auto const& input = request.bridgeTicket.request.input;
+        Check(request.source == SRC_BATTLEGROUND_LOCAL && request.directAddress && input.text == text &&
+                  input.channel == "direct" && std::ranges::count(input.observations, "It was said in battleground chat.") == 1,
+              "side: the bot is told where it was said");
+    }
+    apiResult = {};
+    apiResult.ok = true;
+    apiResult.text = "On our way.";
+    Task task = std::move(g_queue.front());
+    g_queue.pop_front();
+    std::thread([&task] { RunBridgeTask(task); }).join();
+    OllamaBotRandomChatter::Tick();
+    Check(routeCalls == 1 && routedText == "On our way." && saidToSide == std::vector<uint64_t>{55} &&
+              routerAsked.empty() && g_queue.empty(),
+          "side: the answer goes to battleground chat, once");
+
+    fixture();
+    Check(heard("Person3, to the mill!") == 44, "side: a named bot answers");
+    fixture();
+    players[4].alive = false;
+    Check(heard(text) == 44, "side: a dead one does not while another lives");
+    fixture();
+    players[4].combat = players[3].combat = true;
+    Check(heard(text) == 11, "side: nor one that fights while another is free");
+    fixture();
+    for (Player* bot : three)
+        bot->combat = true;
+    Check(heard(text) == 55, "side: with all in a fight the nearest");
+    fixture();
+    Check(heard(text) == 55 && (heard("And one to the farm."), g_queue.size() == 2) &&
+              g_queue[1].request.botGuid == 44,
+          "side: one that still owes an answer is not free");
+    fixture();
+    Check(heard(text, SRC_WHISPER_LOCAL) == 44, "side: a whisper reaches a bot of the side");
+
+    fixture();
+    Check(!BridgeOpen(&players[3], &players[2], SRC_WHISPER_LOCAL, {}, "You just asked a player to join.", false, "key",
+                      nullptr, nullptr) &&
+              g_queue.empty(),
+          "side: a bot in a battleground starts no talk");
+
+    // Who is not spoken to
+    fixture();
+    party.battleground = false;
+    Check(!heard(text) && !heard(text, SRC_WHISPER_LOCAL), "side: a plain raid stays shut");
+    fixture();
+    for (Player* bot : three)
+        bot->arena = true;
+    Check(!heard(text) && !heard(text, SRC_WHISPER_LOCAL), "side: so does an arena team");
+    fixture();
+    Check(!heard(text, SRC_PARTY_LOCAL) && !heard(text, SRC_SAY_LOCAL),
+          "side: party chat and say in a battleground stay shut");
+    fixture();
+    Group other = party;
+    other.guid = 100;
+    players[2].group = &other;
+    Check(!heard(text), "side: a line of another group");
+    players[2].group = nullptr;
+    Check(!heard(text), "side: of nobody's group");
+    fixture();
+    players[2].human = false;
+    Check(!heard(text), "side: a bot's call opens nothing");
+    fixture();
+    g_DisableForParty = true;
+    Check(!heard(text), "side: the switch for party chat silences it");
+
+    // Another battleground is another conversation, and an answer on its way does not reach it
+    fixture();
+    Check(heard(text) == 55, "side: line for the group change");
+    party.guid = 101;
+    Task late = std::move(g_queue.front());
+    g_queue.pop_front();
+    std::thread([&late] { RunBridgeTask(late); }).join();
+    OllamaBotRandomChatter::Tick();
+    Check(saidToSide.empty(), "side: an answer does not follow into the next battleground");
+    AdapterFixture();
+}
+
 int main()
 {
     if (!InstallTestAbilities())  // LC3: the verbs and topics are the installed index's.
@@ -3180,6 +3325,7 @@ int main()
         ChainTests();
         OpenLineTests();
         PlaceLineTests();
+        SideLineTests();
         g_queue.clear();
         g_done.clear();
         Check(!OllamaBridge::DispatchSlot::Used(), "final no leaked slots");

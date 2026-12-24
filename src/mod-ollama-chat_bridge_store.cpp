@@ -2,7 +2,9 @@
 
 #include "BotPastMgr.h"
 #include "BotRecordMgr.h"
+#include "CharacterCache.h"
 #include "ObjectGuid.h"
+#include "PlayerbotAIConfig.h"
 #include "RandomPlayerbotMgr.h"
 #include "mod-ollama-chat_bridge_channel.h"
 #include "mod-ollama-chat_dispatch.h"
@@ -16,9 +18,11 @@ class BridgeStoreWorld final : public OllamaBridge::StoreWorld
 public:
     bool Known(uint64_t botGuid) override
     {
+        // By its account: IsRandomBot is false for a bot that is offline, and a circle or an event has such bots
         ObjectGuid const guid(botGuid);
-        return guid.IsPlayer() && (sRandomPlayerbotMgr.IsRandomBot(guid.GetCounter()) ||
-                                   sRandomPlayerbotMgr.IsAddclassBot(guid.GetCounter()));
+        uint32 const account = guid.IsPlayer() ? sCharacterCache->GetCharacterAccountIdByGuid(guid) : 0;
+        return account && (sPlayerbotAIConfig.IsInRandomAccountList(account) ||
+                           sRandomPlayerbotMgr.IsAddclassBot(guid.GetCounter()));
     }
 
     uint32_t SharedId(uint64_t botGuid, uint8_t ordinal) override
@@ -36,6 +40,25 @@ public:
             if (row.EventId == eventId)
                 return true;
         return false;
+    }
+
+    // The same edit on a copy of what the bot holds.
+    PastRules::Refusal Check(OllamaBridge::StoreOp op, uint32_t eventId, OllamaBridge::StoreRow const& row) override
+    {
+        uint32 const counter = ObjectGuid(row.botGuid).GetCounter();
+        if (op == OllamaBridge::StoreOp::ColourSet)
+        {
+            std::optional<uint8_t> score;
+            for (RecordRules::Row const& held : BotRecordMgr::Instance().Rows(counter))
+                if (held.EventId == eventId)
+                    score = held.Score;
+            std::vector<PastRules::Colour> colours = BotPastMgr::Instance().Colours(counter);
+            return PastRules::SetColour(colours, {eventId, row.text, row.version}, score);
+        }
+        std::vector<PastRules::Statement> statements = BotPastMgr::Instance().Statements(counter);
+        return op == OllamaBridge::StoreOp::BackgroundRevise
+                   ? PastRules::Revise(statements, row.ordinal, row.version, row.text)
+                   : PastRules::Set(statements, {row.ordinal, row.text, row.version, row.sharedId, row.source});
     }
 
     PastRules::Refusal Apply(OllamaBridge::StoreOp op, uint32_t eventId, OllamaBridge::StoreRow const& row) override
