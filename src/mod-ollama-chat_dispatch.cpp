@@ -997,9 +997,11 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
         try
         {
             bool const ready = c.bridgePrepared || PrepareBridge(c);
-            if (ready && c.deliverAt <= Clock::now())
+            // One look at the clock: an answer falling due between two would be neither said nor kept
+            bool const isDue = ready && c.deliverAt <= Clock::now();
+            if (isDue)
                 DeliverBridge(c, world);
-            if (c.waits || (ready && c.deliverAt > Clock::now()))
+            if (c.waits || (ready && !isDue))
                 Publish(std::move(c));
             else if (!ready)
                 g_bridgeWorld.Cancel(c.request.bridgeTicket);
