@@ -874,6 +874,11 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
         input.observations[1] = "The player who hears you is " + speaker->GetName() + ".";
     if (std::string where = PlaceLine(origin, place); cause.empty() && !wake && !where.empty())
         input.observations.push_back(std::move(where));
+    // Groups-3 GC20: a person's line while the bot's wish waits for its word: words alone move nothing
+    if (cause.empty() && !hearer && !wake && bot->GetGroup() && speaker->GetGroup() == bot->GetGroup())
+        if (auto const told = CompanyWishes::Board::Instance().TellOf(bot->GetGUID().GetRawValue());
+            told && CompanyRules::WaitsForWord(told->wish))
+            input.observations.push_back(BridgeTexts::Asked::OPEN);
     input.directAddress = addressed;
     input.routeReason = routeReason;
     // J6e-c: a chain starts at the player's line; a wake carries its watch's origin, depth and condition.
