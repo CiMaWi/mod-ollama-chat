@@ -215,12 +215,13 @@ struct Cell
 // --- the production units ---------------------------------------------------
 #include "../src/mod-ollama-chat_bridge_adapter.cpp"
 
-// LC20b: the store's world is game code (mod-ollama-chat_bridge_store.cpp); these checks send no store packet.
+// LC20b: the store's world is game code (mod-ollama-chat_bridge_store.cpp); these checks send no store packet. 33 is a
+// person's own character run as a bot.
 OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
 {
     struct None final : OllamaBridge::StoreWorld
     {
-        bool Known(uint64_t) override { return false; }
+        bool Known(uint64_t guid) override { return guid != 33; }
         uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
         bool InEvent(uint64_t, uint32_t) override { return false; }
         PastRules::Refusal Check(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
@@ -309,8 +310,8 @@ bool ReadBotStateTopic(ObjectGuid const&, BotStateTopic, std::string const&, std
 }
 bool ReadPastEvent(ObjectGuid const&, uint32_t, PastEvent& event)
 {
-    event = {};
-    return false;
+    event = {1207, "kill", "You slew Hogger with them.", 3, {{11, "Thrall"}, {33, "Aldric"}, {44, "Maribel"}}};
+    return true;
 }
 std::span<AbilityRow const> AbilityRows() { return {}; }
 std::vector<AbilityData> Catalogue() { return {}; }
@@ -493,6 +494,15 @@ void Queries()
     }
 }
 
+void PastEvents()
+{
+    Fixture f;
+    PlayerbotBridge::PastEvent event;
+    Check(OllamaChat_BridgeQuerySource().ReadPast(f.ticket, 1207, event) && event.eventId == 1207 &&
+              event.participants.size() == 2 && event.participants[0].guid == 11 && event.participants[1].guid == 44,
+          "WTR4b: a character the game stores nothing of is left out of a past event, the others stay in order");
+}
+
 void Events()
 {
     Fixture f;
@@ -586,6 +596,7 @@ int main()
     try
     {
         Queries();
+        PastEvents();
         Events();
         Lifetimes();
         std::cout << "PASS " << checks << " query dispatch checks (adapter and dispatcher compiled whole)\n";

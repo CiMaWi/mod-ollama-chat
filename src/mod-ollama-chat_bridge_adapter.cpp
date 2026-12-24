@@ -405,7 +405,13 @@ public:
 
     bool ReadPast(OllamaBridge::WorldTicket const& ticket, uint32_t eventId, PlayerbotBridge::PastEvent& event) override
     {
-        return PlayerbotBridge::ReadPastEvent(ObjectGuid(ticket.scope.botGuid), eventId, event);
+        if (!PlayerbotBridge::ReadPastEvent(ObjectGuid(ticket.scope.botGuid), eventId, event))
+            return false;
+
+        // One colour line the store refuses stores none of the event's: whom it knows not is no participant
+        std::erase_if(event.participants, [](PlayerbotBridge::PastParticipant const& who)
+                      { return !OllamaChat_BridgeStoreWorld().Known(who.guid); });
+        return true;
     }
 
     bool ReadWatch(uint64_t botGuid, uint64_t partnerGuid, OllamaBridge::WatchFacts& facts) override
