@@ -71,18 +71,26 @@ in_addr Loopback()
     return address;
 }
 
+// A port of its own for every call, below the range the system hands out (from 49152): a port the system gave to a
+// probe can go to another case at once, and on Windows both listeners then bind it (httplib sets SO_REUSEADDR).
 uint16_t FreePort()
 {
-    SOCKET probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-    sockaddr_in address{};
-    address.sin_family = AF_INET;
-    address.sin_addr = Loopback();
-    int length = sizeof(address);
-    bool const ok = probe != INVALID_SOCKET && bind(probe, reinterpret_cast<sockaddr*>(&address), length) == 0 &&
-                    getsockname(probe, reinterpret_cast<sockaddr*>(&address), &length) == 0;
-    closesocket(probe);
-    Check(ok && ntohs(address.sin_port) >= 1024, "probe socket picks a free loopback port");
-    return ntohs(address.sin_port);
+    static std::atomic<uint32_t> next{GetCurrentProcessId() * 64};
+    for (int i = 0; i < 100; ++i)
+    {
+        sockaddr_in address{};
+        address.sin_family = AF_INET;
+        address.sin_addr = Loopback();
+        address.sin_port = htons(static_cast<uint16_t>(20000 + next++ % 29000));
+        SOCKET const probe = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        bool const free = probe != INVALID_SOCKET &&
+                          bind(probe, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+        closesocket(probe);
+        if (free)
+            return ntohs(address.sin_port);
+    }
+    Check(false, "a probe socket finds a free loopback port");
+    return 0;
 }
 
 SOCKET ConnectTo(in_addr host, uint16_t port, int timeoutMs)
