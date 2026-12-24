@@ -119,6 +119,14 @@ void Scopes()
     Check(pass.turns[2].cause == Sentence(Kind::Wish) + " What you want: errand.", "wish: its kind");
     Check(OllamaStarters::Cause(Make(1, Kind::Loot, Scope::Say, T0, "ignored")) == Sentence(Kind::Loot),
           "loot: a kind without a lead takes no detail");
+    // Groups-3 GC13: a dungeon party's details have sentences of their own, only as a suggestion
+    std::string const start = OllamaStarters::Cause(Make(1, Kind::Suggest, Scope::Party, T0, "start_run"));
+    Check(start == BridgeTexts::Starters::SentenceOf("start_run")->Sentence &&
+              OllamaStarters::Cause(Make(1, Kind::Wish, Scope::Party, T0, "start_run")) ==
+                  Sentence(Kind::Wish) + " What you want: start run." &&
+              OllamaStarters::Cause(Make(1, Kind::Suggest, Scope::Party, T0, "next_place")) ==
+                  Sentence(Kind::Suggest) + " The idea: next place.",
+          "suggest: a dungeon party's detail is told by its own sentence, any other by the kind's");
 }
 
 void Cooldown()
