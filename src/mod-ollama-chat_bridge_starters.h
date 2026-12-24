@@ -105,8 +105,8 @@ inline bool ShouldRead(bool moduleEnabled, bool bridgeSelected, bool online)
     return moduleEnabled && bridgeSelected && online;
 }
 
-// The starter's sentence (BridgeTexts::Starters), and its detail word after the kind's lead; a detail with a sentence of
-// its own (groups-3 GC13) is told by that alone
+// The starter's sentence (BridgeTexts::Starters), and its detail word after the kind's lead; a detail with a sentence
+// of its own (groups-3 GC13) is told by that alone
 inline std::string Cause(StarterRules::Entry const& entry)
 {
     std::size_t const index = static_cast<std::size_t>(entry.StarterKind);
