@@ -333,6 +333,13 @@ namespace
 {
 Settings const settings{"fixture", "codex", "http://127.0.0.1:47800", "synthetic-game-link-token"};
 
+// The channel's observer: only the dispatcher asks why a capture failed.
+bool Observe(WorldTicket const& ticket, DispatchGuard& guard)
+{
+    CaptureMiss miss;
+    return OllamaChat_BridgeObserve(ticket, guard, miss);
+}
+
 struct Fixture
 {
     WorldTicket ticket;
@@ -366,7 +373,8 @@ struct Fixture
         g_bridgeChannel.Configure(true);
         Check(g_bridgeChannel.Activate(), "activate production dispatcher mailbox");
         BindingCapture view;
-        Check(BridgeCapture(11, 22, DispatchSource::Whisper, view), "capture production game scope");
+        CaptureMiss miss;
+        Check(BridgeCapture(11, 22, DispatchSource::Whisper, view, miss), "capture production game scope");
         auto& scope = view.guard.scope;
         scope.contextRevision = scope.membershipRevision = scope.perceptionScope = "rev1";
         guard = view.guard;
@@ -508,8 +516,7 @@ void Lifetimes()
         // Reproduce independent clock samples crossing a wall-clock millisecond boundary.
         // The policy's monotonic remainder must be tightened, preserving the original wire deadline.
         ++clockNow.unixMs;
-        WorldChannel channel(
-            g_bridgeWorld, OllamaChat_BridgeObserve, [] { return clockNow; }, &OllamaChat_BridgeQuerySource());
+        WorldChannel channel(g_bridgeWorld, Observe, [] { return clockNow; }, &OllamaChat_BridgeQuerySource());
         channel.Configure(true);
         Check(channel.Activate() && channel.Register(f.ticket, f.guard),
               "one millisecond wall/steady skew cannot falsely reject captured generation");
@@ -519,8 +526,7 @@ void Lifetimes()
     for (unsigned clock = 0; clock < 3; ++clock)
     {
         Fixture f;
-        WorldChannel channel(
-            g_bridgeWorld, OllamaChat_BridgeObserve, [] { return clockNow; }, &OllamaChat_BridgeQuerySource());
+        WorldChannel channel(g_bridgeWorld, Observe, [] { return clockNow; }, &OllamaChat_BridgeQuerySource());
         channel.Configure(true);
         Check(channel.Activate() && channel.Register(f.ticket, f.guard), "controlled-clock production channel");
         auto const receipt = std::make_shared<ChannelAnswer>();

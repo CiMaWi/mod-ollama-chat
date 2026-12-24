@@ -8,10 +8,12 @@
 #include "mod-ollama-chat_api.h"
 
 #include "ObjectGuid.h"
+#include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
-#include <cstdint>
+#include <string_view>
 #include <vector>
 
 class Player;
@@ -89,8 +91,9 @@ struct OllamaChatRequest
 
 // World-only adapter. Null by default: b2a cannot produce effects until b2b supplies real game validation.
 // Called afresh when a request is registered, when its reply is prepared and when it is due (CN4b); must not cache game
-// pointers or accept wire-authored authority.
-using OllamaBridgeObserver = bool (*)(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard&);
+// pointers or accept wire-authored authority. False sets the miss: an answer waits for people who are only away.
+using OllamaBridgeObserver = bool (*)(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard&,
+                                      OllamaBridge::CaptureMiss&);
 void OllamaDispatch_SetBridgeObserver(OllamaBridgeObserver observer);
 bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldScope const& scope,
                                  OllamaBridge::Context input, OllamaBridge::DispatchGuard guard, int64_t lifetimeMs);
@@ -104,7 +107,8 @@ using OllamaRouteDone = std::function<void(std::vector<OllamaRouter::Pick> const
 bool OllamaDispatch_Route(OllamaRouter::Ask ask, OllamaRouteDone done);
 
 // World-thread game adapter and bounded, audience-scoped conversation memory. No legacy memory is imported.
-bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const& ticket, OllamaBridge::DispatchGuard& guard);
+bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const& ticket, OllamaBridge::DispatchGuard& guard,
+                              OllamaBridge::CaptureMiss& miss);
 OllamaBridge::QueryWorldSource& OllamaChat_BridgeQuerySource();
 // LC20b: the store packet's world (mod-ollama-chat_bridge_store.cpp), playerbots' past and record; world thread.
 OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld();
@@ -180,8 +184,9 @@ struct OllamaDispatchStats
     uint64_t totalDelivered;
     uint64_t totalDroppedQueueFull;
     uint64_t totalFailed;
+    std::map<std::string_view, uint64_t> lostAnswers;  // Answers with words that nobody got, by reason.
     std::string lastError;
 };
-OllamaDispatchStats OllamaDispatch_GetStats();
+OllamaDispatchStats OllamaDispatch_GetStats();  // World thread.
 
 #endif // MOD_OLLAMA_CHAT_DISPATCH_H

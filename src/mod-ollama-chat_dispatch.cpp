@@ -29,9 +29,11 @@
 #include <condition_variable>
 #include <deque>
 #include <list>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -57,7 +59,9 @@ namespace
     {
         OllamaBridge::DispatchSlot bridgeSlot;
         OllamaBridge::WorldOutcome bridgeOutcome = OllamaBridge::WorldOutcome::Cancelled;
+        bool bridgeFinished = false;  // Its route is closed and its words are final: once, however often it is tried.
         bool bridgePrepared = false;
+        bool waits = false;  // Its people are away: tried again at deliverAt.
         OllamaChatRequest request;
         std::optional<RouteWork> route;
         std::string       text;
@@ -87,16 +91,18 @@ uint64_t g_bridgeSplit = 0;   // World-thread: replies delivered as two chat mes
 uint64_t g_bridgeRefusedLong = 0;  // World-thread: replies refused for needing three messages (LC10), the same.
 uint64_t g_loggedSplit = 0;
 uint64_t g_loggedRefusedLong = 0;
+std::map<std::string_view, uint64_t> g_lostAnswers;  // World-thread: by reason, for the status.
 Clock::time_point g_nextCommandsLog{};
 OllamaBridge::WatchCounters g_loggedWatches;  // World-thread: the watch counters in the last watchlist line (J6e-c).
 Clock::time_point g_nextWatchesLog{};
-OllamaBridge::WorldChannel g_bridgeChannel(g_bridgeWorld,
-                                           [](OllamaBridge::WorldTicket const& ticket,
-                                              OllamaBridge::DispatchGuard& guard)
-                                           {
-                                               return g_bridgeObserver && g_bridgeObserver(ticket, guard);
-        },
-        OllamaBridge::Now, &OllamaChat_BridgeQuerySource(), &OllamaChat_BridgeCommandExecutor());
+OllamaBridge::WorldChannel g_bridgeChannel(
+    g_bridgeWorld,
+    [](OllamaBridge::WorldTicket const& ticket, OllamaBridge::DispatchGuard& guard)
+    {
+        OllamaBridge::CaptureMiss miss;
+        return g_bridgeObserver && g_bridgeObserver(ticket, guard, miss);
+    },
+    OllamaBridge::Now, &OllamaChat_BridgeQuerySource(), &OllamaChat_BridgeCommandExecutor());
     std::atomic<uint64_t> g_bridgeGeneration{0};
     std::atomic<uint32_t> g_bridgeInFlight{0};
 
@@ -243,19 +249,54 @@ void RunBridgeTask(Task& task)
 
     // --- delivery (world thread only) -------------------------------------
 
+// How long an answer whose people are away waits for its next capture.
+constexpr std::chrono::milliseconds AwayRetry{250};
+
+// An answer that nobody gets: counted by reason and logged without its words. One without words loses nothing.
+void CountLost(Completion const& c, char const* reason)
+{
+    if (c.bridgeOutcome == OllamaBridge::WorldOutcome::Silent)
+        return;
+
+    ++g_lostAnswers[reason];
+    LOG_INFO("module.ollamachat", "[Ollama Chat] Answer lost: bot {} to {}, {}", c.request.botGuid,
+             c.request.targetGuid, reason);
+}
+
 // One fresh capture of the reply's conversation against the one it was asked in: who hears, sees and commands the bot
 // now. A reply is captured twice (CN4b): when it is prepared and when it is due. Between a capture and the effects it
-// allows only plain code of the same world tick runs.
-bool BridgeCurrent(Completion const& c)
+// allows only plain code of the same world tick runs. False: the answer waits for people who are away (c.waits), until
+// the turn's deadline, or it is lost.
+bool BridgeCurrent(Completion& c)
 {
-    OllamaBridge::DispatchGuard current;
-    if (!g_bridgeObserver || c.request.bridgeGeneration != g_bridgeGeneration.load() ||
-        !g_bridgeObserver(c.request.bridgeTicket, current))
+    bool const waited = std::exchange(c.waits, false);
+    if (!g_bridgeObserver || c.request.bridgeGeneration != g_bridgeGeneration.load())
         return false;
+
+    auto const& ticket = c.request.bridgeTicket;
+    if (OllamaBridge::Expired(ticket.request.deadline, OllamaBridge::Now()))
+    {
+        CountLost(c, waited ? "away" : "late");
+        return false;
+    }
+    OllamaBridge::DispatchGuard current;
+    OllamaBridge::CaptureMiss miss;
+    if (!g_bridgeObserver(ticket, current, miss))
+    {
+        c.waits = miss.away;
+        if (c.waits)
+            c.deliverAt = Clock::now() + AwayRetry;
+        else
+            CountLost(c, miss.reason);
+        return false;
+    }
     auto const now = OllamaBridge::Now();
-    return c.request.bridgeGeneration == g_bridgeGeneration.load() &&
-           g_bridgeWorld.Current(c.request.bridgeTicket, now) &&
-           OllamaBridge::DispatchGuardCurrent(c.request.bridgeTicket, c.request.bridgeGuard, current, now);
+    if (g_bridgeWorld.Current(ticket, now) &&
+        OllamaBridge::DispatchGuardCurrent(ticket, c.request.bridgeGuard, current, now))
+        return true;
+
+    CountLost(c, "changed");
+    return false;
 }
 
 // Whether a failed answer is owed the outage line: to whoever was spoken to. A bot that has an open line only because
@@ -268,14 +309,14 @@ bool OwesOutage(OllamaChatRequest const& request)
             OllamaRouter::NameAt(input.text, request.botName) != std::string_view::npos);
 }
 
-bool PrepareBridge(Completion& c)
+// Closes the answer's route and settles its outcome and words.
+void FinishBridge(Completion& c)
 {
     using namespace OllamaBridge;
+    c.bridgeFinished = true;
     // DS.14: a silent answer stands only when this route did something (an authorized attempt, Applied or Failed);
     // otherwise it is no answer: the outage line for an addressed human, silence otherwise.
     bool const acted = g_bridgeChannel.Close(c.request.bridgeTicket);
-    if (!BridgeCurrent(c))
-        return false;
     if (c.bridgeOutcome == WorldOutcome::Silent && !acted)
         c.bridgeOutcome = WorldOutcome::Empty;
     if (c.bridgeOutcome == WorldOutcome::Success)
@@ -304,11 +345,23 @@ bool PrepareBridge(Completion& c)
             }
         }
     }
+}
+
+bool PrepareBridge(Completion& c)
+{
+    using namespace OllamaBridge;
+    if (!c.bridgeFinished)
+        FinishBridge(c);
+
     auto const action = DispatchTerminal(c.bridgeOutcome, OwesOutage(c.request));
     bool const silent = c.bridgeOutcome == WorldOutcome::Silent;  // No line, yet completed and delivered.
-    if ((action == TerminalAction::Silence && !silent) ||
-        !g_bridgeWorld.Complete(c.request.bridgeTicket, c.bridgeOutcome, Now()))
+    // Nothing to say waits for nobody and loses nothing
+    if (action == TerminalAction::Silence && !silent)
         return false;
+
+    if (!BridgeCurrent(c) || !g_bridgeWorld.Complete(c.request.bridgeTicket, c.bridgeOutcome, Now()))
+        return false;
+
     if (action == TerminalAction::Outage)
         c.text = DispatchOutageText();
     uint64_t delayMs = 0;
@@ -451,7 +504,10 @@ bool PrepareBridge(Completion& c)
         std::string said = c.secondText.empty() ? c.text : c.text + ' ' + c.secondText;
         Channel* channel = nullptr;
         if (!RouteMessage(bot, botAI, c, c.text, world, channel))
+        {
+            CountLost(c, "not_sent");
             return {};
+        }
         bool const generated = c.bridgeOutcome == OllamaBridge::WorldOutcome::Success;
         if (!c.secondText.empty())
         {
@@ -467,12 +523,13 @@ bool PrepareBridge(Completion& c)
         return generated ? said : std::string();
     }
 
-    void DeliverBridge(Completion const& c, OllamaWorldSnapshot const& world)
+    void DeliverBridge(Completion& c, OllamaWorldSnapshot const& world)
     {
         // The due capture: a conversation that changed since the reply was prepared ends the request without a line.
         if (!BridgeCurrent(c))
         {
-            g_bridgeWorld.Cancel(c.request.bridgeTicket);
+            if (!c.waits)
+                g_bridgeWorld.Cancel(c.request.bridgeTicket);
             return;
         }
         if (!g_bridgeWorld.Consume(c.request.bridgeTicket, OllamaBridge::Now()))
@@ -939,18 +996,13 @@ void OllamaDispatch_Update(uint32_t /*diff*/, PlayerbotBridge::PostMapJoin const
             continue;
         try
         {
-            if (!c.bridgePrepared && !PrepareBridge(c))
-            {
+            bool const ready = c.bridgePrepared || PrepareBridge(c);
+            if (ready && c.deliverAt <= Clock::now())
+                DeliverBridge(c, world);
+            if (c.waits || (ready && c.deliverAt > Clock::now()))
+                Publish(std::move(c));
+            else if (!ready)
                 g_bridgeWorld.Cancel(c.request.bridgeTicket);
-                continue;
-            }
-            if (c.deliverAt > Clock::now())
-            {
-                std::lock_guard<std::mutex> lock(g_doneMutex);
-                g_done.push_back(std::move(c));
-                continue;
-            }
-            DeliverBridge(c, world);
         }
         catch (const std::exception& e)
         {
@@ -977,11 +1029,12 @@ OllamaDispatchStats OllamaDispatch_GetStats()
         stats.lastError = g_lastError;
     }
 
-    stats.inFlight              = g_inFlight.load();
-    stats.totalSubmitted        = g_totalSubmitted.load();
-    stats.totalDelivered        = g_totalDelivered.load();
+    stats.inFlight = g_inFlight.load();
+    stats.totalSubmitted = g_totalSubmitted.load();
+    stats.totalDelivered = g_totalDelivered.load();
     stats.totalDroppedQueueFull = g_droppedQueueFull.load();
-    stats.totalFailed           = g_totalFailed.load();
+    stats.totalFailed = g_totalFailed.load();
+    stats.lostAnswers = g_lostAnswers;
 
     return stats;
 }

@@ -202,6 +202,36 @@ void GuardsAndTerminal()
     Check(f.channel.Update() == 0 && f.channel.Drained(), "parent terminal closes route before queued query");
 }
 
+// WTR4a: words follow the person to another map, acts do not: one asked for in a whisper needs the map, instance and
+// phase it was captured on.
+void ActsStayOnTheirMap()
+{
+    for (auto const field : {&DispatchGuard::mapId, &DispatchGuard::instanceId, &DispatchGuard::phaseMask})
+    {
+        Fixture f;
+        f.guard.source = DispatchSource::Whisper;
+        f.guard.scope.channel = "direct";
+        f.guard.scope.contextId = "whisper";
+        Check(f.world.ObserveScope(f.guard.scope, f.now), "map: whisper scope observed");
+        Context input;
+        input.speakerGuid = 22;
+        input.channel = "direct";
+        input.text = "Come here.";
+        f.ticket = f.world.Reserve(f.guard.scope, input, f.now, 30000);
+        Check(f.channel.Register(f.ticket, f.guard), "map: whisper registered");
+        auto const captured = f.guard;
+        f.guard.*field = 2;
+        Check(DispatchGuardCurrent(f.ticket, captured, f.guard, f.now), "map: the whisper's answer may still be said");
+        auto id = f.Receive(f.Command("moved"));
+        f.channel.Update();
+        Check(Fixture::Word(id) == ChannelError::Stale, "map: an act after the change is refused");
+        f.guard = captured;
+        id = f.Receive(f.Command("back"));
+        f.channel.Update();
+        Check(Fixture::Word(id) == ChannelError::None, "map: back where it was asked, an act is decided again");
+    }
+}
+
 void RouteCorrelation()
 {
     for (std::string const type : {"generation.result", "failure", "command"})
@@ -462,6 +492,7 @@ int main()
     {
         PhysicalAndIndependent();
         GuardsAndTerminal();
+        ActsStayOnTheirMap();
         RouteCorrelation();
         BoundRouteStaysClosed();
         LongRunRoutes();

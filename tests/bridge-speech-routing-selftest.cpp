@@ -234,7 +234,11 @@ OllamaBridge::CommandExecutor& OllamaChat_BridgeCommandExecutor()
     static Closed executor;
     return executor;
 }
-bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard&) { return false; }
+bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard&,
+                              OllamaBridge::CaptureMiss&)
+{
+    return false;
+}
 void OllamaChat_BridgeInstallAbilities() {}
 void OllamaChat_BridgeRefresh() {}
 void OllamaChat_BridgeReset() {}
@@ -303,7 +307,7 @@ void Hear(Player* sender, Player* receiver, int source, std::string const& text)
 void HearSide(Player* bot, std::string const& text) { Hear(bot, nullptr, SRC_BATTLEGROUND_LOCAL, text); }
 namespace
 {
-bool Observe(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard& guard)
+bool Observe(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard& guard, OllamaBridge::CaptureMiss&)
 {
     guard = gameGuard;
     return true;

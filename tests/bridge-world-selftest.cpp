@@ -299,6 +299,46 @@ void BindingRule()
     Check(!SameScopeAndAudience(whisper, changed), "binding: another channel of the same partner is another binding");
 }
 
+// WTR4a: an answer asks for the captured map, instance and phase only where it is heard around the bot.
+void PlaceRule()
+{
+    for (auto const source :
+         {DispatchSource::Whisper, DispatchSource::Guild, DispatchSource::Channel, DispatchSource::Battleground,
+          DispatchSource::Say, DispatchSource::Yell, DispatchSource::Party})
+    {
+        WorldPolicy policy;
+        Select(policy, "world-epoch-place");
+        auto scope = Scope(policy);
+        auto input = Input();
+        scope.channel = input.channel = source == DispatchSource::Party ? "party" : "direct";
+        Check(policy.ObserveScope(scope, now), "place: scope observed");
+        auto const ticket = policy.Reserve(scope, input, now, 1000);
+        DispatchGuard bound;
+        bound.scope = scope;
+        bound.source = source;
+        bound.speakerGuid = 22;
+        bound.groupGuid = 99;
+        bound.mapId = bound.instanceId = bound.phaseMask = 1;
+        bound.audience = {11, 22};
+        bound.humanSpeaker = bound.authority = bound.perceptible = bound.audienceOnline = bound.nonRaid = true;
+        Check(DispatchGuardCurrent(ticket, bound, bound, now), "place: the unchanged guard holds");
+        bool const local =
+            source == DispatchSource::Say || source == DispatchSource::Yell || source == DispatchSource::Party;
+        for (auto const field : {&DispatchGuard::mapId, &DispatchGuard::instanceId, &DispatchGuard::phaseMask})
+        {
+            auto current = bound;
+            current.*field = 2;
+            Check(DispatchGuardCurrent(ticket, bound, current, now) != local,
+                  "place: only say, yell and party ask for the same map, instance and phase");
+        }
+        auto current = bound;
+        current.groupGuid = 98;
+        Check(DispatchGuardCurrent(ticket, bound, current, now) !=
+                  (source == DispatchSource::Party || source == DispatchSource::Battleground),
+              "place: party and battleground ask for the same group");
+    }
+}
+
 int main()
 {
     try
@@ -308,6 +348,7 @@ int main()
         Capacity();
         NoCardOnTheWire();
         BindingRule();
+        PlaceRule();
         std::cout << "PASS " << checks << " production world-policy checks\n";
     }
     catch (std::exception const& error)
