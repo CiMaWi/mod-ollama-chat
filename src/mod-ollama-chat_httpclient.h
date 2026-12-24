@@ -1,6 +1,7 @@
 #ifndef MOD_OLLAMA_CHAT_HTTPCLIENT_H
 #define MOD_OLLAMA_CHAT_HTTPCLIENT_H
 
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -22,6 +23,9 @@ struct OllamaHttpResult
 
     bool ok() const { return status == 200; }
 };
+
+// Set while the server stops: a call waiting on its socket fails within 250 ms, so that its worker can be joined.
+inline std::atomic<bool> g_OllamaHttpStop{false};
 
 // Dedicated silent local-link operation. A fresh nonredirecting socket, a 250 ms
 // connection cap, a total monotonic deadline, and a streaming response byte cap.

@@ -13,5 +13,4 @@ public:
 
 };
 
-
 #endif // MOD_OLLAMA_CHAT_RANDOM_H

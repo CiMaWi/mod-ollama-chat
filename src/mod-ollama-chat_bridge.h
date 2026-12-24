@@ -88,6 +88,8 @@ struct BotWho
     std::string gender;  // male or female
     uint32_t level = 0;
     uint8_t team = 2;  // The game's TeamId: 0 Alliance, 1 Horde; any other leaves the facts out.
+    // WTR4b: the game refuses every store for it, as for a person's own character run as a bot.
+    bool unstored = false;
 };
 
 // LC10 `input.traits` (playerbots ReadBotPersonality): every word and interest whole within MaxTraitBytes. Absent

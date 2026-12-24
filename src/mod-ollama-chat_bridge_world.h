@@ -83,8 +83,17 @@ struct DispatchGuard
     bool nonRaid = false;
 };
 
+// Why a conversation could not be captured. away: its people are only missing for the moment (between maps, out of
+// range or sight), so an answer may wait for them; no waiting mends any other reason.
+struct CaptureMiss
+{
+    char const* reason = "ended";
+    bool away = false;
+};
+
 // LC24: only a party line needs its group unchanged. In a direct line the answer itself may change it (the bot joins
-// the speaker), and playerbots refuses an act whose captured group no longer matches.
+// the speaker), and playerbots refuses an act whose captured group no longer matches. Likewise only a line heard
+// around the bot (say, yell, party) needs its map, instance and phase; WorldChannel asks them of every act.
 bool DispatchGuardCurrent(WorldTicket const& ticket, DispatchGuard const& captured, DispatchGuard const& current,
                           Clock now);
 

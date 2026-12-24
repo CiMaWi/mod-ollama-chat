@@ -121,7 +121,8 @@ void BridgeFactsAndTraits(Player* bot, OllamaBridge::Context& input)
                      FormatPlayerClass(bot->getClass()),
                      bot->getGender() == GENDER_FEMALE ? "female" : "male",
                      bot->GetLevel(),
-                     static_cast<uint8_t>(bot->GetTeamId())};
+                     static_cast<uint8_t>(bot->GetTeamId()),
+                     !OllamaChat_BridgeStoreWorld().Known(bot->GetGUID().GetRawValue())};
     else
         input.facts.reset();
     PlayerbotBridge::BotPersonality traits;
@@ -276,11 +277,16 @@ OllamaBridge::LineCeiling g_lineCeiling;  // GR28a: world thread only.
 uint64_t g_bridgeRevision = 0;
 }  // namespace
 
-bool BridgeHuman(Player* player)
+namespace
 {
-    return player && player->IsInWorld() && OllamaIsRealPlayer(player) &&
-           ObjectAccessor::FindConnectedPlayer(player->GetGUID()) == player;
+// Also one on a loading screen.
+bool BridgePerson(Player* player)
+{
+    return player && OllamaIsRealPlayer(player) && ObjectAccessor::FindConnectedPlayer(player->GetGUID()) == player;
 }
+}  // namespace
+
+bool BridgeHuman(Player* player) { return BridgePerson(player) && player->IsInWorld(); }
 
 namespace
 {
@@ -288,15 +294,15 @@ namespace
 // at any distance: safe only because the user is the only player (DS.12); a server with several players needs a
 // per-bot partner rule here. LC29c: another bot, named with the human who hears them (the bot's team, neither of the
 // two), never by whisper; that turn is speech only (DispatchGuardCurrent), and playerbots refuses a bot partner every
-// act but speech (PartnerRefusal).
+// act but speech (PartnerRefusal). Who is in the world is the capture's question.
 bool BridgePartnerAllowed(Player* bot, Player* speaker, uint64_t hearerGuid, OllamaBridge::DispatchSource source)
 {
     if (!hearerGuid)
-        return BridgeHuman(speaker);
+        return BridgePerson(speaker);
 
     Player* hearer = ObjectAccessor::FindConnectedPlayer(ObjectGuid(hearerGuid));
-    PlayerbotAI* ai = speaker && speaker->IsInWorld() ? PlayerbotsMgr::instance().GetPlayerbotAI(speaker) : nullptr;
-    return ai && ai->IsBotAI() && !BridgeHuman(speaker) && BridgeHuman(hearer) && hearer != bot &&
+    PlayerbotAI* ai = speaker ? PlayerbotsMgr::instance().GetPlayerbotAI(speaker) : nullptr;
+    return ai && ai->IsBotAI() && !BridgePerson(speaker) && BridgePerson(hearer) && hearer != bot &&
            hearer->GetTeamId() == bot->GetTeamId() && source != OllamaBridge::DispatchSource::Whisper;
 }
 
@@ -399,7 +405,13 @@ public:
 
     bool ReadPast(OllamaBridge::WorldTicket const& ticket, uint32_t eventId, PlayerbotBridge::PastEvent& event) override
     {
-        return PlayerbotBridge::ReadPastEvent(ObjectGuid(ticket.scope.botGuid), eventId, event);
+        if (!PlayerbotBridge::ReadPastEvent(ObjectGuid(ticket.scope.botGuid), eventId, event))
+            return false;
+
+        // One colour line the store refuses stores none of the event's: whom it knows not is no participant
+        std::erase_if(event.participants, [](PlayerbotBridge::PastParticipant const& who)
+                      { return !OllamaChat_BridgeStoreWorld().Known(who.guid); });
+        return true;
     }
 
     bool ReadWatch(uint64_t botGuid, uint64_t partnerGuid, OllamaBridge::WatchFacts& facts) override
@@ -408,25 +420,25 @@ public:
     }
 };
 
-// J5e: `why` names the first failed rule; every false return sets it. hearerGuid: BridgePartnerAllowed. partyAnyRange:
-// an announcement's conversation, whose party line is heard wherever the group member is.
+// J5e: `miss` names the first failed rule; every false return sets it. The rules no waiting mends come first, so
+// somebody who is away hides none of them; then `view` holds the guard, for the audience it would have. hearerGuid:
+// BridgePartnerAllowed. partyAnyRange: an announcement's conversation, whose party line is heard wherever the group
+// member is.
 bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::DispatchSource source,
-                   OllamaBridge::BindingCapture& view, char const** why = nullptr, uint64_t hearerGuid = 0,
+                   OllamaBridge::BindingCapture& view, OllamaBridge::CaptureMiss& miss, uint64_t hearerGuid = 0,
                    bool partyAnyRange = false, OllamaBridge::ChannelPlace const& place = {})
 {
     using namespace OllamaBridge;
-    auto const drop = [why](char const* reason)
+    auto const drop = [&miss](char const* reason, bool away = false)
     {
-        if (why)
-            *why = reason;
+        miss = {reason, away};
         return false;
     };
     Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(botGuid));
     Player* speaker = ObjectAccessor::FindConnectedPlayer(ObjectGuid(speakerGuid));
     PlayerbotAI* ai = bot ? PlayerbotsMgr::instance().GetPlayerbotAI(bot) : nullptr;
-    if (!g_Enable || !bot || !bot->IsInWorld() || !ai || !ai->IsBotAI() ||
-        !BridgePartnerAllowed(bot, speaker, hearerGuid, source) || bot == speaker ||
-        source == DispatchSource::Unsupported || bot->GetTeamId() != speaker->GetTeamId())
+    if (!g_Enable || !bot || !ai || !ai->IsBotAI() || !BridgePartnerAllowed(bot, speaker, hearerGuid, source) ||
+        bot == speaker || source == DispatchSource::Unsupported || bot->GetTeamId() != speaker->GetTeamId())
         return drop("disabled_or_offline");
     if ((source == DispatchSource::Whisper && !g_EnableWhisperReplies) ||
         ((source == DispatchSource::Party || source == DispatchSource::Battleground) && g_DisableForParty) ||
@@ -449,15 +461,16 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
     bool const anyRange = source == DispatchSource::Whisper || source == DispatchSource::Guild ||
                           source == DispatchSource::Channel || source == DispatchSource::Battleground ||
                           (partyAnyRange && source == DispatchSource::Party);
-    if (!anyRange && !BridgeVisible(bot, speaker, distance))
-        return drop("out_of_range");
     if (source == DispatchSource::Party && (!group || speaker->GetGroup() != group ||
                                             !group->IsMember(bot->GetGUID()) || !group->IsMember(speaker->GetGUID())))
         return drop("not_in_group");
     if (!SharesPlace(bot, speaker, source, place))
         return drop("not_in_place");
-    // Descriptive only, never a gate (groups-3 GC4: playerbots says whom the bot follows).
-    bool const speakerControlsBot = PlayerbotBridge::FollowedBy(bot) == speakerGuid;
+    char const* away = nullptr;
+    if (!bot->IsInWorld() || !speaker->IsInWorld())
+        away = "between_maps";
+    else if (!anyRange && !BridgeVisible(bot, speaker, distance))
+        away = "out_of_range";
 
     auto const selected = OllamaDispatch_BridgeWorld().Selected();
     if (selected.epoch.empty())
@@ -504,18 +517,23 @@ bool BridgeCapture(uint64_t botGuid, uint64_t speakerGuid, OllamaBridge::Dispatc
         Player* participant = ObjectAccessor::FindConnectedPlayer(ObjectGuid(guid));
         // The audience of a line without a radius is the bot and the speaker, wherever the speaker is (as an
         // announcement's party); others must see each other.
-        bool const present =
-            anyRange ? participant && participant->IsInWorld() : BridgeVisible(bot, participant, distance);
-        if (!present || participant->GetName().size() > 128 ||
+        if (!participant || participant->GetName().size() > 128 ||
             (source == DispatchSource::Party && participant->GetGroup() != group))
             return drop("audience");
+
+        if (!away && !(anyRange ? participant->IsInWorld() : BridgeVisible(bot, participant, distance)))
+            away = "audience";
         view.context.party.push_back({guid, participant->GetName(), "", -1, 0});
     }
+    if (away)
+        return drop(away, true);
+
     view.partyAnyRange = partyAnyRange;
     view.context.speakerGuid = speakerGuid;
     view.context.channel = guard.scope.channel;
     view.context.groupScope = group ? std::to_string(guard.groupGuid) : "";
-    view.context.speakerControlsBot = speakerControlsBot;
+    // Descriptive only, never a gate (groups-3 GC4: playerbots says whom the bot follows).
+    view.context.speakerControlsBot = PlayerbotBridge::FollowedBy(bot) == speakerGuid;
     view.context.observations = {"Your name is " + bot->GetName() + ".", "The speaker is " + speaker->GetName() + "."};
     return true;
 }
@@ -543,27 +561,46 @@ void BridgeErase(std::vector<BridgeBinding>::iterator it)
     g_bridgeBindings.erase(it);
 }
 
-// Fresh capture of the ticket's binding. A failed capture or another scope or audience erases the binding and
-// returns end; a kept binding holds the fresh capture.
-std::vector<BridgeBinding>::iterator BridgeObserveFresh(OllamaBridge::WorldTicket const& ticket)
+// Captures the binding's conversation afresh into it. False: it is over, or with miss.away its people are only missing
+// for the moment and it stays as it was; its next heartbeat asks again.
+bool BridgeRenew(BridgeBinding& binding, OllamaBridge::Clock now, OllamaBridge::CaptureMiss& miss)
 {
+    OllamaBridge::BindingCapture current;
+    auto const& guard = binding.view.guard;
+    bool const captured = BridgeCapture(guard.scope.botGuid, guard.speakerGuid, guard.source, current, miss,
+                                        guard.hearerGuid, binding.view.partyAnyRange, guard.place);
+    if (!captured && !miss.away)
+        return false;
+
+    if (!BridgeSame(binding, current))
+    {
+        miss = {"changed", false};
+        return false;
+    }
+    if (captured)
+        BridgeKeep(binding, std::move(current), now);
+    else
+        binding.heartbeat = OllamaBridge::CaptureDeadline(now, OllamaBridge::BindingHeartbeatMs);
+    return captured;
+}
+
+// Fresh capture of the ticket's binding. Returns end when there is none: the conversation is over and its binding
+// erased, or with miss.away its people are missing for the moment. A returned binding holds the fresh capture.
+std::vector<BridgeBinding>::iterator BridgeObserveFresh(OllamaBridge::WorldTicket const& ticket,
+                                                        OllamaBridge::CaptureMiss& miss)
+{
+    miss = {};
     auto it = std::find_if(g_bridgeBindings.begin(), g_bridgeBindings.end(), [&](BridgeBinding const& item)
                            { return item.generation == ticket.generation && item.view.guard.scope == ticket.scope; });
     if (it == g_bridgeBindings.end())
         return it;
     auto const now = OllamaBridge::Now();
-    auto const& captured = it->view.guard;
-    OllamaBridge::BindingCapture current;
-    if (OllamaBridge::Expired(it->idleUntil, now) ||
-        !BridgeCapture(captured.scope.botGuid, captured.speakerGuid, captured.source, current, nullptr,
-                       captured.hearerGuid, it->view.partyAnyRange, captured.place) ||
-        !BridgeSame(*it, current))
-    {
+    if (!OllamaBridge::Expired(it->idleUntil, now) && BridgeRenew(*it, now, miss))
+        return it;
+
+    if (!miss.away)
         BridgeErase(it);
-        return g_bridgeBindings.end();
-    }
-    BridgeKeep(*it, std::move(current), now);
-    return it;
+    return g_bridgeBindings.end();
 }
 }  // namespace
 
@@ -707,10 +744,10 @@ bool ReadListener(Player* bot, Player* speaker, ChatChannelSourceLocal source, O
     uint64_t const speakerGuid = speaker->GetGUID().GetRawValue();
     DispatchSource const origin = OriginOf(source);
     BindingCapture view;
-    char const* why = nullptr;
-    if (!BridgeCapture(listener.guid, speakerGuid, origin, view, &why, hearerGuid, false, place))
+    CaptureMiss miss;
+    if (!BridgeCapture(listener.guid, speakerGuid, origin, view, miss, hearerGuid, false, place))
     {
-        LogDrop(bot, origin, why);
+        LogDrop(bot, origin, miss.reason);
         return false;
     }
 
@@ -772,15 +809,14 @@ bool BridgeOpen(Player* bot, Player* speaker, ChatChannelSourceLocal source, std
     if (!cause.empty() && OnSide(bot))
         return false;
     BindingCapture view;
-    char const* why = nullptr;
-    if (!BridgeCapture(bot->GetGUID().GetRawValue(), speaker->GetGUID().GetRawValue(), origin, view, &why, hearerGuid,
+    CaptureMiss miss;
+    if (!BridgeCapture(bot->GetGUID().GetRawValue(), speaker->GetGUID().GetRawValue(), origin, view, miss, hearerGuid,
                        announcement, place))
     {
-        std::string_view const reason = why ? why : "";
-        if (refused && !cause.empty() &&
-            (reason == "out_of_range" || reason == "audience" || reason == "disabled_or_offline"))
+        std::string_view const reason = miss.reason;
+        if (refused && !cause.empty() && (miss.away || reason == "audience" || reason == "disabled_or_offline"))
             *refused = Refused::Range;
-        LogDrop(bot, origin, why);
+        LogDrop(bot, origin, miss.reason);
         return false;
     }
     // J6e-c: a wake continues the conversation its watch was armed in, or nothing.
@@ -916,10 +952,14 @@ uint64_t StarterNowMs()
 }
 
 // GR28b: a wish or suggestion is announced only while the bot's wish of that kind is still said (not held,
-// answered, gone or already going); an ask and an answer always
+// answered, gone or already going); an ask, an answer and a dungeon party's plain lines always
 bool StarterStillTrue(StarterRules::Entry const& entry)
 {
     if (entry.StarterKind != StarterRules::Kind::Wish && entry.StarterKind != StarterRules::Kind::Suggest)
+        return true;
+    // Groups-3 GC13: what a dungeon party only says has no wish on the board
+    if (BridgeTexts::Starters::DetailSentence const* own = BridgeTexts::Starters::SentenceOf(entry.Detail);
+        own && !own->Asks)
         return true;
 
     // A player's raw guid is its counter, the board's member key
@@ -1357,13 +1397,10 @@ void OllamaChat_BridgeRefresh()
         bool keep = it->generation == OllamaDispatch_BridgeWorld().Generation() && !Expired(it->idleUntil, now);
         if (keep && Expired(it->heartbeat, now))
         {
-            BindingCapture current;
-            auto const& guard = it->view.guard;
-            keep = BridgeCapture(guard.scope.botGuid, guard.speakerGuid, guard.source, current, nullptr,
-                                 guard.hearerGuid, it->view.partyAnyRange, guard.place) &&
-                   BridgeSame(*it, current);
-            if (keep)
-                BridgeKeep(*it, std::move(current), now);
+            // An answer under way waits for people who are away, and needs its scope alive.
+            CaptureMiss miss;
+            keep = BridgeRenew(*it, now, miss) ||
+                   (miss.away && OllamaDispatch_BridgeWorld().PendingFor(it->view.guard.scope, now));
         }
         if (keep && OllamaDispatch_BridgeWorld().ObserveScope(it->view.guard.scope, now))
             ++it;
@@ -1376,9 +1413,10 @@ void OllamaChat_BridgeRefresh()
     }
 }
 
-bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const& ticket, OllamaBridge::DispatchGuard& guard)
+bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const& ticket, OllamaBridge::DispatchGuard& guard,
+                              OllamaBridge::CaptureMiss& miss)
 {
-    auto const it = BridgeObserveFresh(ticket);
+    auto const it = BridgeObserveFresh(ticket, miss);
     if (it == g_bridgeBindings.end())
         return false;
     // Equality was established from fresh GUID resolution; revisions cannot be resurrected by matching values later.
@@ -1411,7 +1449,7 @@ void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::str
             return;
         }
 }
-bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch)
+OllamaBridge::WakeOutcome OllamaChat_BridgeWake(OllamaBridge::Watch const& watch)
 {
     using namespace OllamaBridge;
     ChatChannelSourceLocal source = SRC_WHISPER_LOCAL;
@@ -1438,13 +1476,22 @@ bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch)
             source = SRC_BATTLEGROUND_LOCAL;
             break;
         default:
-            return false;
+            return WakeOutcome::Refused;
     }
     Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(watch.botGuid));
     Player* partner = ObjectAccessor::FindConnectedPlayer(ObjectGuid(watch.partnerGuid));
     if (!bot || !partner || !bot->IsInWorld() || !partner->IsInWorld())
-        return false;
+        return WakeOutcome::Refused;
+    // Asked before the capture: a watch that waits for a minute is tried at every scan. Counted once.
+    if (g_lineCeiling.Full(Now().steadyMs, g_GlobalMessagesPerMinute))
+    {
+        if (!watch.ceiled)
+            Governor_NoteRateBlocked();
+        return WakeOutcome::NoMinute;
+    }
     // One generation like the partner's line: fixed in-world text, not addressed (a failure stays silent), 30 s.
     return BridgeSubmit(bot, partner, source, WakeText(watch.condition), false,
-                        BridgeWakeScopeKey(partner, source, watch.place), &watch, {}, watch.place);
+                        BridgeWakeScopeKey(partner, source, watch.place), &watch, {}, watch.place)
+               ? WakeOutcome::Opened
+               : WakeOutcome::Refused;
 }
