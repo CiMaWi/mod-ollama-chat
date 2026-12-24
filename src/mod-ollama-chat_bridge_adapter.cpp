@@ -887,10 +887,14 @@ uint64_t StarterNowMs()
 }
 
 // GR28b: a wish or suggestion is announced only while the bot's wish of that kind is still said (not held,
-// answered, gone or already going); an ask and an answer always
+// answered, gone or already going); an ask, an answer and a dungeon party's plain lines always
 bool StarterStillTrue(StarterRules::Entry const& entry)
 {
     if (entry.StarterKind != StarterRules::Kind::Wish && entry.StarterKind != StarterRules::Kind::Suggest)
+        return true;
+    // Groups-3 GC13: what a dungeon party only says has no wish on the board
+    if (BridgeTexts::Starters::DetailSentence const* own = BridgeTexts::Starters::SentenceOf(entry.Detail);
+        own && !own->Asks)
         return true;
 
     // A player's raw guid is its counter, the board's member key
