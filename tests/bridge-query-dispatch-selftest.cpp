@@ -96,6 +96,7 @@ struct Player : Unit
     uint32_t GetZoneId() const { return 12; }
     bool InBattleground() const { return false; }
     bool InArena() const { return false; }
+    bool IsAlive() const { return true; }
     bool combat = false;
     bool IsInCombat() const { return combat; }
     bool HasSkill(uint32_t) const { return false; }
@@ -113,6 +114,7 @@ struct Group
     std::array<uint64_t, 8> marks{};
     bool raid = false;
     bool isRaidGroup() const { return raid; }
+    bool isBGGroup() const { return false; }
     auto const& GetMemberSlots() const { return members; }
     ObjectGuid GetGUID() const { return ObjectGuid(99); }
     ObjectGuid GetLeaderGUID() const { return ObjectGuid(22); }
@@ -264,6 +266,7 @@ OllamaBridge::RouteResult QueryOllamaRoute(OllamaEndpointSettings const&, Ollama
 }
 bool OllamaIsRealPlayer(Player* player) { return player && player->human; }
 bool OllamaGroupHasRealPlayer(Player*) { return true; }
+bool OllamaSayToSide(Player*, std::string const&) { return false; }
 void OllamaWorldSnapshot::Build() {}
 bool OllamaWorldSnapshot::RealPlayerInChannel(Channel*) const { return true; }
 void Governor_NoteRateBlocked() {}

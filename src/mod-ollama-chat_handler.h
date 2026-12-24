@@ -11,22 +11,24 @@ class Player;
 
 enum ChatChannelSourceLocal
 {
-    SRC_UNDEFINED_LOCAL  = 0,
-    SRC_SAY_LOCAL        = 1,
-    SRC_PARTY_LOCAL      = 2,
-    SRC_RAID_LOCAL       = 3,
-    SRC_GUILD_LOCAL      = 4,
-    SRC_OFFICER_LOCAL    = 5,
-    SRC_YELL_LOCAL       = 6,
-    SRC_WHISPER_LOCAL    = 7,
-    SRC_GENERAL_LOCAL    = 17
+    SRC_UNDEFINED_LOCAL = 0,
+    SRC_SAY_LOCAL = 1,
+    SRC_PARTY_LOCAL = 2,
+    SRC_RAID_LOCAL = 3,
+    SRC_GUILD_LOCAL = 4,
+    SRC_OFFICER_LOCAL = 5,
+    SRC_YELL_LOCAL = 6,
+    SRC_WHISPER_LOCAL = 7,
+    SRC_BATTLEGROUND_LOCAL = 8,
+    SRC_GENERAL_LOCAL = 17
 };
 
 extern const char* ChatChannelSourceLocalStr[];
 
 ChatChannelSourceLocal GetChannelSourceLocal(uint32_t type);
 
-// World thread: the bots a party, say or yell line of this speaker (a player or a bot) reaches, without the speaker.
+// World thread: the bots a party, battleground, say or yell line of this speaker (a player or a bot) reaches, without
+// the speaker.
 // For a guild or channel line those within yell range. None for a raid.
 std::vector<Player*> BotsWhoHear(Player* speaker, ChatChannelSourceLocal source);
 

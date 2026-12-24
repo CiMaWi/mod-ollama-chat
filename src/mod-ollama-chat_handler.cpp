@@ -19,26 +19,25 @@
 #include "mod-ollama-chat_dispatch.h"
 #include "mod-ollama-chat_roleplay.h"
 
-const char* ChatChannelSourceLocalStr[] =
-{
-    "Undefined",  // 0
-    "Say",        // 1
-    "Party",      // 2
-    "Raid",       // 3
-    "Guild",      // 4
-    "Officer",    // 5
-    "Yell",       // 6
-    "Whisper",    // 7
-    "Unknown8",   // 8
-    "Unknown9",   // 9
-    "Unknown10",  // 10
-    "Unknown11",  // 11
-    "Unknown12",  // 12
-    "Unknown13",  // 13
-    "Unknown14",  // 14
-    "Unknown15",  // 15
-    "Unknown16",  // 16
-    "General"     // 17
+const char* ChatChannelSourceLocalStr[] = {
+    "Undefined",     // 0
+    "Say",           // 1
+    "Party",         // 2
+    "Raid",          // 3
+    "Guild",         // 4
+    "Officer",       // 5
+    "Yell",          // 6
+    "Whisper",       // 7
+    "Battleground",  // 8
+    "Unknown9",      // 9
+    "Unknown10",     // 10
+    "Unknown11",     // 11
+    "Unknown12",     // 12
+    "Unknown13",     // 13
+    "Unknown14",     // 14
+    "Unknown15",     // 15
+    "Unknown16",     // 16
+    "General"        // 17
 };
 
 ChatChannelSourceLocal GetChannelSourceLocal(uint32_t type)
@@ -64,6 +63,9 @@ ChatChannelSourceLocal GetChannelSourceLocal(uint32_t type)
         case CHAT_MSG_WHISPER_FOREIGN:
         case CHAT_MSG_WHISPER_INFORM:
             return SRC_WHISPER_LOCAL;
+        case CHAT_MSG_BATTLEGROUND:
+        case CHAT_MSG_BATTLEGROUND_LEADER:
+            return SRC_BATTLEGROUND_LOCAL;
         case CHAT_MSG_CHANNEL:
             return SRC_GENERAL_LOCAL;
         default:
@@ -158,10 +160,10 @@ static bool IsBot(Player* player)
 std::vector<Player*> BotsWhoHear(Player* speaker, ChatChannelSourceLocal source)
 {
     std::vector<Player*> bots;
-    if (source == SRC_PARTY_LOCAL)
+    if (source == SRC_PARTY_LOCAL || source == SRC_BATTLEGROUND_LOCAL)
     {
         Group* group = speaker->GetGroup();
-        if (!group || group->isRaidGroup())
+        if (!group || (source == SRC_PARTY_LOCAL ? group->isRaidGroup() : !group->isBGGroup()))
             return bots;
 
         for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
@@ -227,8 +229,8 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         }
         return;
     }
-    
-    if (sourceLocal == SRC_PARTY_LOCAL && g_DisableForParty)
+
+    if ((sourceLocal == SRC_PARTY_LOCAL || sourceLocal == SRC_BATTLEGROUND_LOCAL) && g_DisableForParty)
     {
         if (g_DebugEnabled)
         {
@@ -251,8 +253,8 @@ void PlayerBotChatHandler::ProcessChat(Player* player, uint32_t /*type*/, uint32
         return;
     }
 
-    // Who could hear it: a whisper's receiver, the party's bots, else the bots around. BridgeHeard keeps those of the
-    // guild or channel for a line said there.
+    // Who could hear it: a whisper's receiver, the party's or the side's bots, else the bots around. BridgeHeard keeps
+    // those of the guild or channel for a line said there.
     std::vector<Player*> bots;
     if (sourceLocal != SRC_WHISPER_LOCAL)
         bots = BotsWhoHear(player, sourceLocal);

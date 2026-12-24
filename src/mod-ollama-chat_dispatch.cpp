@@ -399,6 +399,9 @@ bool PrepareBridge(Completion& c)
                     return false;
                 return botAI->SayToRaid(text);
 
+            case SRC_BATTLEGROUND_LOCAL:
+                return !g_DisableForParty && OllamaSayToSide(bot, text);
+
             case SRC_YELL_LOCAL:
                 if (g_DisableForSayYell || !AnyoneInRange(bot, g_YellDistance))
                     return false;
@@ -666,6 +669,9 @@ bool OllamaDispatch_SubmitBridge(OllamaChatRequest request, OllamaBridge::WorldS
             break;
         case SRC_GENERAL_LOCAL:
             source = DispatchSource::Channel;
+            break;
+        case SRC_BATTLEGROUND_LOCAL:
+            source = DispatchSource::Battleground;
             break;
         default:
             return false;

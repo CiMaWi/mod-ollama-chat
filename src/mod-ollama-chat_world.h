@@ -37,6 +37,10 @@ bool OllamaIsRealPlayer(Player* player);
 // it.
 bool OllamaGroupHasRealPlayer(Player* who);
 
+// World thread: the bot's line in battleground chat, to the persons of its side. False when it is in no battleground's
+// group or no person is there.
+bool OllamaSayToSide(Player* bot, std::string const& text);
+
 struct OllamaWorldSnapshot
 {
     std::vector<Player*>        realPlayers;            // non-bot, in world

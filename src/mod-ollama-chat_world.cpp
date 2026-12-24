@@ -1,12 +1,12 @@
 #include "mod-ollama-chat_world.h"
-#include "mod-ollama-chat_dispatch.h"
 
 #include "Channel.h"
+#include "Chat.h"
 #include "Group.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
-
 #include "PlayerbotAI.h"
+#include "mod-ollama-chat_dispatch.h"
 
 bool OllamaIsRealPlayer(Player* player) { return IsPersonPlayer(player); }
 
@@ -57,4 +57,24 @@ bool OllamaGroupHasRealPlayer(Player* who)
             return true;
 
     return false;
+}
+
+bool OllamaSayToSide(Player* bot, std::string const& text)
+{
+    Group* group = bot->GetGroup();
+    if (!group || !group->isBGGroup())
+        return false;
+
+    WorldPacket packet;
+    ChatHandler::BuildChatPacket(packet, CHAT_MSG_BATTLEGROUND, LANG_UNIVERSAL, bot->GetGUID(), {}, text, CHAT_TAG_NONE,
+                                 bot->GetName());
+    bool heard = false;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+        if (Player* reader = ref->GetSource(); OllamaIsRealPlayer(reader))
+        {
+            reader->SendDirectMessage(&packet);
+            heard = true;
+        }
+
+    return heard;
 }

@@ -53,6 +53,7 @@ struct Listener
     bool isNear = false;
     float distance = 0.0f;
     int64_t lastSpokenMs = 0;  // When the speaker last spoke with it, 0 = never.
+    bool isAlive = true;
 };
 
 struct Ask
@@ -138,6 +139,19 @@ inline void Rank(std::string_view line, std::vector<Listener>& listeners)
               });
     for (std::size_t i = 0; i < ranked.size(); ++i)
         listeners[i] = std::move(ranked[i].second);
+}
+
+// The order in which a side is asked for the one bot that answers a line in battleground chat: whom the line names, in
+// the order of the names, then the nearest that lives and is free, then the nearest.
+inline void RankSide(std::string_view line, std::vector<Listener>& listeners)
+{
+    auto const place = [line](Listener const& listener)
+    {
+        return std::make_tuple(NameAt(line, listener.name), !listener.isAlive || listener.isBusy, listener.distance,
+                               listener.guid);
+    };
+    std::sort(listeners.begin(), listeners.end(),
+              [&place](Listener const& left, Listener const& right) { return place(left) < place(right); });
 }
 
 // The listener the line names, the one named first when it names several; 0 for none.
