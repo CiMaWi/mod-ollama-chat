@@ -278,6 +278,9 @@ bool FactsJson(BotWho const& bot, PlayerbotBridge::BotFacts const& facts, nlohma
     PutCircle(json, facts.circle);
     PutTextList(json, "before", facts.before, PastRules::MAX_STATEMENTS, PastRules::MAX_STATEMENT_BYTES);
     PutVisitList(json, facts.visits);
+    if (bot.unstored)
+        json["unstored"] = true;
+
     return true;
 }
 

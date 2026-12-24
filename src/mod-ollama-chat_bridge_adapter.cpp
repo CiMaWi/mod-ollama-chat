@@ -121,7 +121,8 @@ void BridgeFactsAndTraits(Player* bot, OllamaBridge::Context& input)
                      FormatPlayerClass(bot->getClass()),
                      bot->getGender() == GENDER_FEMALE ? "female" : "male",
                      bot->GetLevel(),
-                     static_cast<uint8_t>(bot->GetTeamId())};
+                     static_cast<uint8_t>(bot->GetTeamId()),
+                     !OllamaChat_BridgeStoreWorld().Known(bot->GetGUID().GetRawValue())};
     else
         input.facts.reset();
     PlayerbotBridge::BotPersonality traits;
@@ -1438,7 +1439,7 @@ void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::str
             return;
         }
 }
-bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch)
+OllamaBridge::WakeOutcome OllamaChat_BridgeWake(OllamaBridge::Watch const& watch)
 {
     using namespace OllamaBridge;
     ChatChannelSourceLocal source = SRC_WHISPER_LOCAL;
@@ -1465,13 +1466,22 @@ bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch)
             source = SRC_BATTLEGROUND_LOCAL;
             break;
         default:
-            return false;
+            return WakeOutcome::Refused;
     }
     Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(watch.botGuid));
     Player* partner = ObjectAccessor::FindConnectedPlayer(ObjectGuid(watch.partnerGuid));
     if (!bot || !partner || !bot->IsInWorld() || !partner->IsInWorld())
-        return false;
+        return WakeOutcome::Refused;
+    // Asked before the capture: a watch that waits for a minute is tried at every scan. Counted once.
+    if (g_lineCeiling.Full(Now().steadyMs, g_GlobalMessagesPerMinute))
+    {
+        if (!watch.ceiled)
+            Governor_NoteRateBlocked();
+        return WakeOutcome::NoMinute;
+    }
     // One generation like the partner's line: fixed in-world text, not addressed (a failure stays silent), 30 s.
     return BridgeSubmit(bot, partner, source, WakeText(watch.condition), false,
-                        BridgeWakeScopeKey(partner, source, watch.place), &watch, {}, watch.place);
+                        BridgeWakeScopeKey(partner, source, watch.place), &watch, {}, watch.place)
+               ? WakeOutcome::Opened
+               : WakeOutcome::Refused;
 }

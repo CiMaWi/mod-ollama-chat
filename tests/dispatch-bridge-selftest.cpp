@@ -29,6 +29,7 @@ namespace
 unsigned checks = 0;
 unsigned routeCalls = 0;
 unsigned rateBlockedCalls = 0;
+bool storeKnown = true;
 unsigned observeCalls = 0;
 unsigned revokeOnObserve = 0;
 unsigned changeScopeOnObserve = 0;
@@ -303,7 +304,7 @@ OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
 {
     struct None final : OllamaBridge::StoreWorld
     {
-        bool Known(uint64_t) override { return false; }
+        bool Known(uint64_t) override { return storeKnown; }
         uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
         bool InEvent(uint64_t, uint32_t) override { return false; }
         PastRules::Refusal Check(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
@@ -317,6 +318,11 @@ OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
     };
     static None none;
     return none;
+}
+
+bool Wakes(OllamaBridge::Watch const& watch)
+{
+    return OllamaChat_BridgeWake(watch) == OllamaBridge::WakeOutcome::Opened;
 }
 #include "../src/mod-ollama-chat_dispatch.cpp"
 #include "bridge-ability-double.h"
@@ -1921,7 +1927,7 @@ void WakeTests()
     watch.depth = 2;
     watch.originUnixMs = line.request.input.originUnixMs - 1000;
     std::size_t queued = g_queue.size();
-    Check(OllamaChat_BridgeWake(watch) && g_queue.size() == queued + 1, "wake: a fired watch opens one generation");
+    Check(Wakes(watch) && g_queue.size() == queued + 1, "wake: a fired watch opens one generation");
     auto const wake = g_queue.back().request.bridgeTicket;
     bool const wakeAddressed = g_queue.back().request.directAddress;
     std::string const wakeScopeKey = g_queue.back().request.scopeKey;
@@ -1932,6 +1938,7 @@ void WakeTests()
     Check(input.wakeDepth == 2 && input.originUnixMs == watch.originUnixMs, "wake: the chain's depth and origin");
     Check(stateFactsCalls == 2 && input.state, "wake: the bot's state is read again for the wake");
     Check(input.facts && input.facts->phrase == "MARKERFACT", "wake: the facts are read for the wake too");
+    Check(!input.who.unstored, "wake: the game stores what this bot tells");
     Check(wakeScopeKey == "wake-scope" && wake.scope.botGuid == 77 && wake.scope.controllerGuid == players[2].guid &&
               wake.scope.contextId == line.scope.contextId,
           "wake: the partner's scope key and the same conversation");
@@ -1950,25 +1957,29 @@ void WakeTests()
     auto other = watch;
     other.contextId = "another-conversation";
     queued = g_queue.size();
-    Check(!OllamaChat_BridgeWake(other) && g_queue.size() == queued,
-          "wake: a watch of another conversation opens nothing");
+    Check(!Wakes(other) && g_queue.size() == queued, "wake: a watch of another conversation opens nothing");
     players[0].online = false;
-    Check(!OllamaChat_BridgeWake(watch) && g_queue.size() == queued, "wake: the bot gone, nothing opens");
+    Check(!Wakes(watch) && g_queue.size() == queued, "wake: the bot gone, nothing opens");
     players[0].online = true;
     players[2].online = false;
-    Check(!OllamaChat_BridgeWake(watch) && g_queue.size() == queued, "wake: the partner gone, nothing opens");
+    Check(!Wakes(watch) && g_queue.size() == queued, "wake: the partner gone, nothing opens");
     players[2].online = true;
 
     Check(BridgeSubmit(&players[0], &players[2], SRC_SAY_LOCAL, "Bot, wait for me.", true, "say-key"),
           "wake: an addressed say line admitted");
+    storeKnown = false;
+    Check(BridgeSubmit(&players[0], &players[2], SRC_SAY_LOCAL, "And now?", true, "say-key") &&
+              g_queue.back().request.bridgeTicket.request.input.who.unstored,
+          "WTR4b: a character outside the bot accounts says that nothing of it is stored");
+    storeKnown = true;
     auto sayWatch = watch;
     sayWatch.id = "watch-say";
     sayWatch.source = DispatchSource::Say;
     sayWatch.contextId = g_queue.back().request.bridgeTicket.scope.contextId;
     sayWatch.condition = WatchCondition::Time;
     queued = g_queue.size();
-    Check(OllamaChat_BridgeWake(sayWatch) && g_queue.size() == queued + 1 &&
-              g_queue.back().request.source == SRC_SAY_LOCAL && !g_queue.back().request.directAddress &&
+    Check(Wakes(sayWatch) && g_queue.size() == queued + 1 && g_queue.back().request.source == SRC_SAY_LOCAL &&
+              !g_queue.back().request.directAddress &&
               g_queue.back().request.bridgeTicket.request.input.text == "The time you meant to wait has passed.",
           "wake: a say conversation wakes too, unaddressed");
 
@@ -2014,7 +2025,7 @@ void CauseLineTests()
     watch.contextId = line.scope.contextId;
     watch.condition = WatchCondition::CombatEnd;
     watch.originUnixMs = line.request.input.originUnixMs;
-    Check(OllamaChat_BridgeWake(watch), "GR28a: the wake opens");
+    Check(Wakes(watch), "GR28a: the wake opens");
     say();
     Check(routed.size() == 2, "GR28a: an answer and the wake after it are both said");
 
@@ -2036,6 +2047,12 @@ void CauseLineTests()
     Check(!AdapterSubmit() && g_queue.empty() && apiCalls == g_GlobalMessagesPerMinute,
           "GR28a: the request over the ceiling never reaches the model");
     Check(rateBlockedCalls == 1, "GR28a: the refusal is counted");
+    unsigned const captures = factsCalls;
+    Check(OllamaChat_BridgeWake(watch) == WakeOutcome::NoMinute && rateBlockedCalls == 2 && factsCalls == captures,
+          "WTR4b: a wake at the ceiling reads nothing and may wait");
+    watch.ceiled = true;
+    Check(OllamaChat_BridgeWake(watch) == WakeOutcome::NoMinute && rateBlockedCalls == 2,
+          "WTR4b: a watch that waits is counted once");
 }
 
 // LC10: a reply over one chat line is two messages in order, and the whole reply is
@@ -3260,7 +3277,7 @@ void PlaceLineTests()
         watch.condition = OllamaBridge::WatchCondition::Time;
         watch.depth = 1;
         watch.originUnixMs = OllamaBridge::Now().unixMs;
-        Check(OllamaChat_BridgeWake(watch) && g_queue.back().request.source == at.source &&
+        Check(Wakes(watch) && g_queue.back().request.source == at.source &&
                   g_queue.back().request.channelName == at.place.name && g_queue.back().request.scopeKey == key &&
                   !std::ranges::count(g_queue.back().request.bridgeTicket.request.input.observations, at.line),
               "place: a wake speaks where the talk was, and nobody spoke");
@@ -3502,6 +3519,8 @@ int main()
         SideLineTests();
         g_queue.clear();
         g_done.clear();
+        OllamaDispatch_Stop();
+        Check(g_OllamaHttpStop, "WTR4b: a stop ends the workers' waits");
         Check(!OllamaBridge::DispatchSlot::Used(), "final no leaked slots");
         std::cout << checks << " dispatch bridge checks passed (production dispatcher and adapter; game/API doubles)\n";
         return 0;

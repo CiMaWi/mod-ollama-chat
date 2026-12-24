@@ -651,6 +651,7 @@ void OllamaDispatch_Start()
         return;
 
     g_running = true;
+    g_OllamaHttpStop = false;
     g_bridgeObserver = OllamaChat_BridgeObserve;
     OllamaChat_BridgeInstallAbilities();
 
@@ -683,6 +684,7 @@ void OllamaDispatch_Stop()
         g_queue.clear();
     }
 
+    g_OllamaHttpStop = true;  // A worker waiting for an answer gives it up: the join below waits for it.
     g_queueCv.notify_all();
 
     for (auto& worker : g_workers)
@@ -915,13 +917,13 @@ static void ScanBridgeWatches()
     watches.Scan(
         OllamaBridge::Now(), [](OllamaBridge::Watch const& watch, OllamaBridge::WatchFacts& facts)
         { return OllamaChat_BridgeQuerySource().ReadWatch(watch.botGuid, watch.partnerGuid, facts); }, due);
-    for (auto const& watch : due)
+    for (auto& watch : due)
     {
-        bool const opened = OllamaChat_BridgeWake(watch);
-        if (!opened)
+        OllamaBridge::WakeOutcome const outcome = OllamaChat_BridgeWake(watch);
+        if (outcome == OllamaBridge::WakeOutcome::Refused)
             LOG_DEBUG("module.ollamachat", "[Ollama Chat] Bridge wake dropped: bot {} watch {}", watch.botGuid,
                       watch.id);
-        watches.Woke(watch, opened, OllamaBridge::Now());
+        watches.Woke(std::move(watch), outcome, OllamaBridge::Now());
     }
 }
 

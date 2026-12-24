@@ -493,6 +493,30 @@ void StalledWriteChecks()
     Check(!expired.Post("/v1/generate", "{}", "application/json"), "expired connect refused");
 }
 
+// The server's stop joins the workers: a wait for an answer must not hold it until the deadline.
+void StopChecks()
+{
+    auto settings = Settings();
+    RawPeer peer(RawPeer::Mode::NoRead);
+    settings.endpoint = "http://127.0.0.1:" + std::to_string(peer.port);
+    OllamaHttpResult result;
+    std::thread worker(
+        [&] { result = OllamaHttp_PostBridge(settings.endpoint, "echo", OllamaBridge::Headers(settings), 30000); });
+    auto const until = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+    while (!peer.accepted && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    auto const stopped = std::chrono::steady_clock::now();
+    g_OllamaHttpStop = true;
+    worker.join();
+    auto const elapsed = std::chrono::steady_clock::now() - stopped;
+    g_OllamaHttpStop = false;
+    peer.Finish();
+    Check(peer.accepted && !result.ok() && result.error == "bridge_transport_unavailable",
+          "stop: the wait for an answer fails");
+    Check(elapsed < std::chrono::milliseconds(500), "stop: a read wait ends within 500 ms");
+}
+
 void InterruptedConnectChecks()
 {
     using Clock = std::chrono::steady_clock;
@@ -754,6 +778,7 @@ int main()
         HttpChecks();
         RawDeadlineChecks();
         StalledWriteChecks();
+        StopChecks();
         std::cout << "bridge-selftest: " << checks << " checks passed (synthetic, no live game authority/delivery)\n";
         return 0;
     }

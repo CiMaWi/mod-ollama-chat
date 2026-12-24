@@ -125,8 +125,9 @@ void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const& ticket, std::str
 bool OllamaChat_BridgeMaySay(OllamaChatRequest const& request);
 void OllamaChat_BridgeWentOut(OllamaChatRequest const& request, std::string const& said);
 // J6e-c, world thread (post-map-join scan): opens the wake generation of a fired watch through BridgeSubmit on a fresh
-// capture with the stored bot, partner and source; false when none opened (capture failed, context changed, refused).
-bool OllamaChat_BridgeWake(OllamaBridge::Watch const& watch);
+// capture with the stored bot, partner and source. NoMinute: the line ceiling is reached, nothing was read; Refused:
+// none opened (capture failed, context changed).
+OllamaBridge::WakeOutcome OllamaChat_BridgeWake(OllamaBridge::Watch const& watch);
 // Groups-2 GR21, world thread (post-map-join, OllamaBotRandomChatter::OnUpdate): reads the starters mod-playerbots
 // offered each real player (StarterMgr) after the module's mark and opens a cause turn per picked starter
 // (mod-ollama-chat_bridge_starters.h). Nothing with the module off, no bridge selected or nobody online.

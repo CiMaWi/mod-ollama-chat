@@ -242,7 +242,10 @@ bool OllamaChat_BridgeObserve(OllamaBridge::WorldTicket const&, OllamaBridge::Di
 void OllamaChat_BridgeInstallAbilities() {}
 void OllamaChat_BridgeRefresh() {}
 void OllamaChat_BridgeReset() {}
-bool OllamaChat_BridgeWake(OllamaBridge::Watch const&) { return false; }
+OllamaBridge::WakeOutcome OllamaChat_BridgeWake(OllamaBridge::Watch const&)
+{
+    return OllamaBridge::WakeOutcome::Refused;
+}
 bool OllamaChat_BridgeMaySay(OllamaChatRequest const&) { return true; }
 void OllamaChat_BridgeWentOut(OllamaChatRequest const&, std::string const&) {}
 void OllamaChat_BridgeRemember(OllamaBridge::WorldTicket const&, std::string const& reply)

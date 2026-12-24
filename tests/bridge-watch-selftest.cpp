@@ -178,7 +178,7 @@ void Firing()
           "fire: held 2000 ms fires and leaves the table");
     Check(!table.Counters().fired && !table.Counters().expired && !table.Counters().dropped,
           "fire: counted only once the wake opened");
-    table.Woke(due[0], true, At(3000));
+    table.Woke(due[0], WakeOutcome::Opened, At(3000));
     Check(table.Counters().fired == 1, "fire: an opened wake counts fired");
 
     Check(table.Arm(Make(2, WatchCondition::CombatEnd), line, fighting, start.unixMs + 60000, start) ==
@@ -259,7 +259,7 @@ void WakeRate()
           "rate: armed");
     auto due = Scan(table, reader, At(5000));
     Check(due.size() == 1, "rate: first wake due");
-    table.Woke(due[0], true, At(5000));
+    table.Woke(due[0], WakeOutcome::Opened, At(5000));
     // The wake route re-arms at once (depth 1), and another bot waits for the same moment.
     Check(table.Arm(Make(1, WatchCondition::Time), {1, start.unixMs}, idle, At(5000).unixMs + 5000, At(5000)) ==
                   CommandRefusal::None &&
@@ -268,16 +268,76 @@ void WakeRate()
           "rate: re-armed, and a second bot armed");
     due = Scan(table, reader, At(10000));
     Check(due.size() == 1 && due[0].botGuid == 2 && table.Find(1), "rate: a bot woken 5 s ago waits; others do not");
-    table.Woke(due[0], true, At(10000));
+    table.Woke(due[0], WakeOutcome::Opened, At(10000));
     Check(Scan(table, reader, At(14999)).empty() && table.Find(1), "rate: still waiting 9999 ms after its wake");
     due = Scan(table, reader, At(15000));
     Check(due.size() == 1 && due[0].botGuid == 1 && due[0].depth == 2, "rate: fires once 10 s passed");
-    table.Woke(due[0], false, At(15000));
+    table.Woke(due[0], WakeOutcome::Refused, At(15000));
     Check(table.Counters().fired == 2 && table.Counters().dropped == 1, "rate: a wake that did not open is dropped");
     Check(table.Arm(Make(1, WatchCondition::Time), {2, start.unixMs}, idle, At(15000).unixMs + 5000, At(15000)) ==
               CommandRefusal::None,
           "rate: armed after a failed open");
     Check(Scan(table, reader, At(20000)).size() == 1, "rate: a failed open sets no wake window");
+}
+
+void NoMinute()
+{
+    WatchTable table;
+    Reader reader;
+    Check(table.Arm(Make(1, WatchCondition::Time), line, idle, start.unixMs + 5000, start) == CommandRefusal::None,
+          "minute: armed");
+    auto due = Scan(table, reader, At(5000));
+    Check(due.size() == 1 && !due[0].ceiled, "minute: due");
+    table.Woke(due[0], WakeOutcome::NoMinute, At(5000));
+    Check(table.Find(1) && table.Counters() == WatchCounters{.armed = 1}, "minute: none free, the watch waits");
+    due = Scan(table, reader, At(5500));
+    Check(due.size() == 1 && due[0].id == "watch-1" && due[0].ceiled, "minute: tried again at the next scan");
+    table.Woke(due[0], WakeOutcome::Opened, At(5500));
+    Check(table.Empty() && table.Counters() == WatchCounters{.armed = 1, .fired = 1}, "minute: one free, it wakes");
+
+    WatchTable never;
+    Check(never.Arm(Make(1, WatchCondition::Time), line, idle, start.unixMs + 5000, start) == CommandRefusal::None,
+          "minute: a second time watch armed");
+    for (int64_t const ms : {5000, 20000, 34999})
+    {
+        due = Scan(never, reader, At(ms));
+        Check(due.size() == 1, "minute: a time watch waits 30 s past its time");
+        never.Woke(due[0], WakeOutcome::NoMinute, At(ms));
+    }
+    Check(Scan(never, reader, At(35000)).empty() && never.Empty() &&
+              never.Counters() == WatchCounters{.armed = 1, .expired = 1},
+          "minute: then it ends without a wake");
+    Check(
+        never.Arm(Make(1, WatchCondition::Time), line, idle, start.unixMs + 40000, At(35000)) == CommandRefusal::None &&
+            Scan(never, reader, At(80000)).size() == 1,
+        "minute: a late scan alone ends no watch");
+
+    WatchTable fight;
+    Check(fight.Arm(Make(1, WatchCondition::CombatEnd), line, fighting, start.unixMs + 10000, start) ==
+              CommandRefusal::None,
+          "minute: combat_end armed");
+    Check(Scan(fight, reader, At(1000)).empty(), "minute: the fight is over");
+    due = Scan(fight, reader, At(3000));
+    Check(due.size() == 1, "minute: combat_end due");
+    fight.Woke(due[0], WakeOutcome::NoMinute, At(3000));
+    due = Scan(fight, reader, At(3500));
+    Check(due.size() == 1, "minute: the hold stands while it waits");
+    fight.Woke(due[0], WakeOutcome::NoMinute, At(3500));
+    reader.facts = fighting;
+    Check(Scan(fight, reader, At(4000)).empty() && fight.Find(1), "minute: a re-pull holds it back");
+    reader.facts = idle;
+    Check(Scan(fight, reader, At(4500)).empty() && Scan(fight, reader, At(6500)).size() == 1,
+          "minute: and it is due again once that is over");
+    fight.Woke(due[0], WakeOutcome::NoMinute, At(6500));
+    Check(Scan(fight, reader, At(10000)).empty() && fight.Empty() &&
+              fight.Counters() == WatchCounters{.armed = 1, .expired = 1},
+          "minute: a condition watch ends at its own time");
+
+    Check(fight.Arm(Make(1, WatchCondition::Time), line, idle, start.unixMs + 20000, At(10000)) == CommandRefusal::None,
+          "minute: a newer watch armed");
+    fight.Woke(due[0], WakeOutcome::NoMinute, At(10000));
+    Check(fight.Size() == 1 && fight.Find(1)->condition == WatchCondition::Time && fight.Counters().dropped == 1,
+          "minute: the bot's newer watch stands");
 }
 
 void Cancellation()
@@ -311,7 +371,7 @@ void Cancellation()
     reader.facts = idle;
     arm(6, 900);
     arm(7, 900);
-    table.Woke(Make(8, WatchCondition::Time), true, At(1000));
+    table.Woke(Make(8, WatchCondition::Time), WakeOutcome::Opened, At(1000));
     table.Retire();
     Check(table.Empty() && table.Counters().dropped == 7 && !table.Due(At(5000)),
           "retire: every watch ends with its epoch, counted dropped");
@@ -344,6 +404,7 @@ int main()
         Firing();
         Expiry();
         WakeRate();
+        NoMinute();
         Cancellation();
         Due();
         std::cout << "PASS " << checks << " watch table checks\n";
