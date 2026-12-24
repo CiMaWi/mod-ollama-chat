@@ -215,12 +215,13 @@ struct Cell
 // --- the production units ---------------------------------------------------
 #include "../src/mod-ollama-chat_bridge_adapter.cpp"
 
-// LC20b: the store's world is game code (mod-ollama-chat_bridge_store.cpp); these checks send no store packet.
+// LC20b: the store's world is game code (mod-ollama-chat_bridge_store.cpp); these checks send no store packet. 33 is a
+// person's own character run as a bot.
 OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
 {
     struct None final : OllamaBridge::StoreWorld
     {
-        bool Known(uint64_t) override { return false; }
+        bool Known(uint64_t guid) override { return guid != 33; }
         uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
         bool InEvent(uint64_t, uint32_t) override { return false; }
         PastRules::Refusal Check(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
@@ -309,8 +310,8 @@ bool ReadBotStateTopic(ObjectGuid const&, BotStateTopic, std::string const&, std
 }
 bool ReadPastEvent(ObjectGuid const&, uint32_t, PastEvent& event)
 {
-    event = {};
-    return false;
+    event = {1207, "kill", "You slew Hogger with them.", 3, {{11, "Thrall"}, {33, "Aldric"}, {44, "Maribel"}}};
+    return true;
 }
 std::span<AbilityRow const> AbilityRows() { return {}; }
 std::vector<AbilityData> Catalogue() { return {}; }
@@ -332,6 +333,13 @@ OllamaBridge::Clock clockNow;
 namespace
 {
 Settings const settings{"fixture", "codex", "http://127.0.0.1:47800", "synthetic-game-link-token"};
+
+// The channel's observer: only the dispatcher asks why a capture failed.
+bool Observe(WorldTicket const& ticket, DispatchGuard& guard)
+{
+    CaptureMiss miss;
+    return OllamaChat_BridgeObserve(ticket, guard, miss);
+}
 
 struct Fixture
 {
@@ -366,7 +374,8 @@ struct Fixture
         g_bridgeChannel.Configure(true);
         Check(g_bridgeChannel.Activate(), "activate production dispatcher mailbox");
         BindingCapture view;
-        Check(BridgeCapture(11, 22, DispatchSource::Whisper, view), "capture production game scope");
+        CaptureMiss miss;
+        Check(BridgeCapture(11, 22, DispatchSource::Whisper, view, miss), "capture production game scope");
         auto& scope = view.guard.scope;
         scope.contextRevision = scope.membershipRevision = scope.perceptionScope = "rev1";
         guard = view.guard;
@@ -485,6 +494,15 @@ void Queries()
     }
 }
 
+void PastEvents()
+{
+    Fixture f;
+    PlayerbotBridge::PastEvent event;
+    Check(OllamaChat_BridgeQuerySource().ReadPast(f.ticket, 1207, event) && event.eventId == 1207 &&
+              event.participants.size() == 2 && event.participants[0].guid == 11 && event.participants[1].guid == 44,
+          "WTR4b: a character the game stores nothing of is left out of a past event, the others stay in order");
+}
+
 void Events()
 {
     Fixture f;
@@ -508,8 +526,7 @@ void Lifetimes()
         // Reproduce independent clock samples crossing a wall-clock millisecond boundary.
         // The policy's monotonic remainder must be tightened, preserving the original wire deadline.
         ++clockNow.unixMs;
-        WorldChannel channel(
-            g_bridgeWorld, OllamaChat_BridgeObserve, [] { return clockNow; }, &OllamaChat_BridgeQuerySource());
+        WorldChannel channel(g_bridgeWorld, Observe, [] { return clockNow; }, &OllamaChat_BridgeQuerySource());
         channel.Configure(true);
         Check(channel.Activate() && channel.Register(f.ticket, f.guard),
               "one millisecond wall/steady skew cannot falsely reject captured generation");
@@ -519,8 +536,7 @@ void Lifetimes()
     for (unsigned clock = 0; clock < 3; ++clock)
     {
         Fixture f;
-        WorldChannel channel(
-            g_bridgeWorld, OllamaChat_BridgeObserve, [] { return clockNow; }, &OllamaChat_BridgeQuerySource());
+        WorldChannel channel(g_bridgeWorld, Observe, [] { return clockNow; }, &OllamaChat_BridgeQuerySource());
         channel.Configure(true);
         Check(channel.Activate() && channel.Register(f.ticket, f.guard), "controlled-clock production channel");
         auto const receipt = std::make_shared<ChannelAnswer>();
@@ -580,6 +596,7 @@ int main()
     try
     {
         Queries();
+        PastEvents();
         Events();
         Lifetimes();
         std::cout << "PASS " << checks << " query dispatch checks (adapter and dispatcher compiled whole)\n";

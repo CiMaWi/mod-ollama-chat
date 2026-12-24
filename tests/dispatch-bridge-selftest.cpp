@@ -10,6 +10,7 @@
 #include <deque>
 #include <iostream>
 #include <list>
+#include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
 #include <optional>
@@ -28,6 +29,7 @@ namespace
 unsigned checks = 0;
 unsigned routeCalls = 0;
 unsigned rateBlockedCalls = 0;
+bool storeKnown = true;
 unsigned observeCalls = 0;
 unsigned revokeOnObserve = 0;
 unsigned changeScopeOnObserve = 0;
@@ -302,7 +304,7 @@ OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
 {
     struct None final : OllamaBridge::StoreWorld
     {
-        bool Known(uint64_t) override { return false; }
+        bool Known(uint64_t) override { return storeKnown; }
         uint32_t SharedId(uint64_t, uint8_t) override { return 0; }
         bool InEvent(uint64_t, uint32_t) override { return false; }
         PastRules::Refusal Check(OllamaBridge::StoreOp, uint32_t, OllamaBridge::StoreRow const&) override
@@ -316,6 +318,11 @@ OllamaBridge::StoreWorld& OllamaChat_BridgeStoreWorld()
     };
     static None none;
     return none;
+}
+
+bool Wakes(OllamaBridge::Watch const& watch)
+{
+    return OllamaChat_BridgeWake(watch) == OllamaBridge::WakeOutcome::Opened;
 }
 #include "../src/mod-ollama-chat_dispatch.cpp"
 #include "bridge-ability-double.h"
@@ -525,7 +532,7 @@ public:
 
 namespace
 {
-bool Observe(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard& guard)
+bool Observe(OllamaBridge::WorldTicket const&, OllamaBridge::DispatchGuard& guard, OllamaBridge::CaptureMiss&)
 {
     guard = gameGuard;
     ++observeCalls;
@@ -1272,6 +1279,185 @@ void SilentTests()
     Reset();
 }
 
+// WTR4a: what becomes of an answer whose people changed, at either of its two captures. It waits while somebody is only
+// missing for the moment, is dropped at once and counted for what no waiting mends, and else is said.
+void WaitTests()
+{
+    using namespace OllamaBridge;
+    struct Row
+    {
+        char const* label;
+        ChatChannelSourceLocal source;
+        std::function<void()> change;
+        std::string_view expected;  // "waits", "said" or the counted reason
+    };
+    static Group other;
+    auto const moved = []
+    {
+        for (auto& player : players)
+            player.map = 2;
+    };
+    Row const rows[] = {
+        {"whisper: the bot loads", SRC_WHISPER_LOCAL, [] { players[0].inWorld = false; }, "waits"},
+        {"whisper: the speaker loads", SRC_WHISPER_LOCAL, [] { players[2].inWorld = false; }, "waits"},
+        {"whisper: a party member loads", SRC_WHISPER_LOCAL, [] { players[1].inWorld = false; }, "said"},
+        {"whisper: the bot on another map", SRC_WHISPER_LOCAL, [] { players[0].map = 2; }, "said"},
+        {"whisper: another instance", SRC_WHISPER_LOCAL, [] { players[0].instance = 2; }, "said"},
+        {"whisper: another phase", SRC_WHISPER_LOCAL, [] { players[0].phase = 2; }, "said"},
+        {"whisper: the speaker logs off", SRC_WHISPER_LOCAL, [] { players[2].online = false; }, "disabled_or_offline"},
+        {"whisper: the bot logs off", SRC_WHISPER_LOCAL, [] { players[0].online = false; }, "disabled_or_offline"},
+        {"whisper: switched off", SRC_WHISPER_LOCAL, [] { g_EnableWhisperReplies = false; }, "channel_off"},
+        {"party: the bot loads", SRC_PARTY_LOCAL, [] { players[0].inWorld = false; }, "waits"},
+        {"party: the speaker loads", SRC_PARTY_LOCAL, [] { players[2].inWorld = false; }, "waits"},
+        {"party: a member loads", SRC_PARTY_LOCAL, [] { players[1].inWorld = false; }, "waits"},
+        {"party: a member on another map", SRC_PARTY_LOCAL, [] { players[1].map = 2; }, "waits"},
+        {"party: the speaker in another instance", SRC_PARTY_LOCAL, [] { players[2].instance = 2; }, "waits"},
+        {"party: the speaker in another phase", SRC_PARTY_LOCAL, [] { players[2].phase = 2; }, "waits"},
+        {"party: a member out of range", SRC_PARTY_LOCAL, [] { players[1].distance = 26; }, "waits"},
+        {"party: the speaker out of sight", SRC_PARTY_LOCAL, [] { players[2].visible = false; }, "waits"},
+        {"party: all on another map", SRC_PARTY_LOCAL, moved, "changed"},
+        {"party: a member logs off", SRC_PARTY_LOCAL, [] { players[1].online = false; }, "audience"},
+        {"party: another group", SRC_PARTY_LOCAL, [] { party.guid = 100; }, "changed"},
+        {"party: a new member", SRC_PARTY_LOCAL, [] { party.members.push_back({ObjectGuid(44)}); }, "changed"},
+        {"party: a new member while another loads", SRC_PARTY_LOCAL,
+         []
+         {
+             players[1].inWorld = false;
+             party.members.push_back({ObjectGuid(44)});
+         },
+         "changed"},
+        {"party: the speaker leaves it", SRC_PARTY_LOCAL, [] { players[2].group = nullptr; }, "not_in_group"},
+        {"party: the speaker leaves it and loads", SRC_PARTY_LOCAL,
+         []
+         {
+             players[2].group = &other;
+             players[2].inWorld = false;
+         },
+         "not_in_group"},
+        {"party: a raid", SRC_PARTY_LOCAL, [] { party.raid = true; }, "raid"},
+        {"say: the speaker loads", SRC_SAY_LOCAL, [] { players[2].inWorld = false; }, "waits"},
+        {"say: the speaker out of range", SRC_SAY_LOCAL, [] { players[2].distance = 26; }, "waits"},
+        {"say: both on another map", SRC_SAY_LOCAL, moved, "changed"}};
+
+    auto const answer = []
+    {
+        Task task = std::move(g_queue.front());
+        g_queue.pop_front();
+        RunBridgeTask(task);
+    };
+    auto const tryNow = []
+    {
+        for (auto& done : g_done)
+            done.deliverAt = {};
+        OllamaBotRandomChatter::Tick();
+    };
+    using Lost = std::map<std::string_view, uint64_t>;
+    for (Row const& row : rows)
+        for (bool const due : {false, true})
+        {
+            std::string const label = std::string(due ? "due, " : "prepare, ") + row.label;
+            AdapterFixture();
+            g_lostAnswers.clear();
+            Check(AdapterSubmit(row.source), (label + ": admitted").c_str());
+            answer();
+            if (due)
+            {
+                g_EnableTypingSimulation = true;
+                OllamaBotRandomChatter::Tick();
+                Check(g_done.size() == 1 && g_done.front().bridgePrepared, (label + ": typed").c_str());
+            }
+            auto const before = std::to_array(players);
+            Group const company = party;
+            row.change();
+            tryNow();
+            if (due)
+                tryNow();
+            if (row.expected == "waits")
+            {
+                // The refresh meets the same gap: it must keep the scope the answer needs.
+                g_bridgeBindings.at(0).heartbeat.steadyMs = 1;
+                tryNow();
+                Check(!routeCalls && g_done.size() == 1 && g_bridgeBindings.size() == 1 && g_lostAnswers.empty(),
+                      (label + ": waits").c_str());
+                unsigned const captures = findCalls;
+                OllamaBotRandomChatter::Tick();
+                Check(findCalls == captures, (label + ": a wait costs no capture on every tick").c_str());
+                std::copy(before.begin(), before.end(), players);
+                party = company;
+                g_EnableTypingSimulation = false;
+                tryNow();
+                Check(routeCalls == 1 && g_done.empty() && g_lostAnswers.empty() && !g_bridgeWorld.Pending(),
+                      (label + ": said once they are back").c_str());
+                continue;
+            }
+            if (row.expected == "said")
+            {
+                tryNow();
+                Check(routeCalls == 1 && g_done.empty() && g_lostAnswers.empty(), (label + ": said").c_str());
+                continue;
+            }
+            Check(!routeCalls && g_done.empty() && !g_bridgeWorld.Pending(), (label + ": dropped at once").c_str());
+            Check(g_lostAnswers == Lost{{row.expected, 1}}, (label + ": counted by its reason").c_str());
+        }
+
+    // Away until the deadline: counted once, nothing left behind
+    AdapterFixture();
+    g_lostAnswers.clear();
+    Check(AdapterSubmit(), "away: admitted");
+    answer();
+    players[1].inWorld = false;
+    tryNow();
+    Check(g_done.size() == 1, "away: waits");
+    g_done.front().request.bridgeTicket.request.deadline = {1, 1};
+    players[1].inWorld = true;
+    tryNow();
+    Check(!routeCalls && g_done.empty() && !g_bridgeWorld.Pending() && g_lostAnswers == Lost{{"away", 1}} &&
+              OllamaDispatch_GetStats().lostAnswers == g_lostAnswers,
+          "away: past the deadline it is dropped and counted");
+
+    // A line the game refuses at the last step is counted too
+    AdapterFixture();
+    g_lostAnswers.clear();
+    Check(AdapterSubmit(SRC_WHISPER_LOCAL), "refused: admitted");
+    answer();
+    routeFailAt = 1;
+    tryNow();
+    Check(g_done.empty() && g_lostAnswers == Lost{{"not_sent", 1}}, "refused: counted");
+
+    // Nothing to say is nothing to wait for and no loss
+    AdapterFixture();
+    g_lostAnswers.clear();
+    Check(BridgeSubmit(&players[0], &players[2], SRC_PARTY_LOCAL, "A question.", false, "party-99"),
+          "nobody: admitted");
+    answer();
+    g_done.front().bridgeOutcome = WorldOutcome::Unavailable;
+    players[1].inWorld = false;
+    tryNow();
+    Check(g_done.empty() && g_lostAnswers.empty() && !g_bridgeWorld.Pending(), "a failed answer nobody is owed ends");
+
+    // DS.14: whether the bot acted is told once, by the first of three tries
+    AdapterFixture();
+    g_lostAnswers.clear();
+    players[0].guid = 78;  // A bot no earlier test commanded
+    party.members.front().guid = ObjectGuid(78);
+    OpenChannel();
+    Check(AdapterSubmit(SRC_WHISPER_LOCAL, "Come here."), "acted: admitted");
+    SendAct(g_queue.front().request.bridgeTicket, EffectResult::Applied);
+    apiResult.silent = true;
+    apiResult.text.clear();
+    answer();
+    uint64_t const silent = g_bridgeSilent;
+    players[2].inWorld = false;
+    tryNow();
+    tryNow();
+    Check(g_done.size() == 1 && g_bridgeSilent == silent, "acted: waits without words");
+    players[2].inWorld = true;
+    tryNow();
+    Check(!routeCalls && g_done.empty() && g_bridgeSilent == silent + 1 && g_lostAnswers.empty(),
+          "acted: the act still stands for the answer, no outage line");
+    AdapterFixture();
+}
+
 void AdapterTests()
 {
     using namespace OllamaBridge;
@@ -1295,19 +1481,12 @@ void AdapterTests()
     // Each mutation exercises the real adapter through preparation and delivery after a typing delay.
     std::vector<std::function<void()>> losses = {[] { players[2].human = false; },
                                                  [] { players[2].online = false; },
-                                                 [] { players[0].inWorld = false; },
                                                  [] { gameAI.isBot = false; },
                                                  [] { party.guid = 100; },
                                                  [] { party.raid = true; },
                                                  [] { party.members.push_back({ObjectGuid(44)}); },
                                                  [] { players[2].group = nullptr; },
                                                  [] { players[1].group = nullptr; },
-                                                 [] { players[2].map = 2; },
-                                                 [] { players[2].instance = 2; },
-                                                 [] { players[2].phase = 2; },
-                                                 [] { players[1].visible = false; },
-                                                 [] { players[2].visible = false; },
-                                                 [] { players[2].distance = 26; },
                                                  []
                                                  {
                                                      players[3].online = false;
@@ -1494,9 +1673,9 @@ void AdapterTests()
     for (auto const source : {DispatchSource::Say, DispatchSource::Party})
     {
         OllamaBridge::BindingCapture view;
-        char const* why = nullptr;
-        Check(!BridgeCapture(players[0].guid, players[2].guid, source, view, &why) && why &&
-                  std::string(why) == "out_of_range",
+        CaptureMiss miss;
+        Check(!BridgeCapture(players[0].guid, players[2].guid, source, view, miss) && miss.away &&
+                  std::string(miss.reason) == "out_of_range",
               "J5e: an out-of-sight say or party line is dropped as out_of_range");
     }
     Check(!AdapterSubmit(SRC_SAY_LOCAL) && !AdapterSubmit(), "J5e: out-of-sight say and party are refused");
@@ -1504,10 +1683,10 @@ void AdapterTests()
     Check(AdapterSubmit(), "scope renewal fixture");
     done = Finish();
     auto const old = done.request.bridgeTicket;
-    players[2].visible = false;
+    players[2].online = false;
     g_bridgeBindings[0].heartbeat.steadyMs = 1;  // LCB3c: the next capture is due.
     OllamaChat_BridgeRefresh();
-    players[2].visible = true;
+    players[2].online = true;
     Check(AdapterSubmit(), "fresh eligibility permits new request");
     Check(!(g_queue.front().request.bridgeTicket.scope == old.scope) && !g_bridgeWorld.Current(old, Now()),
           "same values after loss cannot revive old tickets");
@@ -1748,7 +1927,7 @@ void WakeTests()
     watch.depth = 2;
     watch.originUnixMs = line.request.input.originUnixMs - 1000;
     std::size_t queued = g_queue.size();
-    Check(OllamaChat_BridgeWake(watch) && g_queue.size() == queued + 1, "wake: a fired watch opens one generation");
+    Check(Wakes(watch) && g_queue.size() == queued + 1, "wake: a fired watch opens one generation");
     auto const wake = g_queue.back().request.bridgeTicket;
     bool const wakeAddressed = g_queue.back().request.directAddress;
     std::string const wakeScopeKey = g_queue.back().request.scopeKey;
@@ -1759,6 +1938,7 @@ void WakeTests()
     Check(input.wakeDepth == 2 && input.originUnixMs == watch.originUnixMs, "wake: the chain's depth and origin");
     Check(stateFactsCalls == 2 && input.state, "wake: the bot's state is read again for the wake");
     Check(input.facts && input.facts->phrase == "MARKERFACT", "wake: the facts are read for the wake too");
+    Check(!input.who.unstored, "wake: the game stores what this bot tells");
     Check(wakeScopeKey == "wake-scope" && wake.scope.botGuid == 77 && wake.scope.controllerGuid == players[2].guid &&
               wake.scope.contextId == line.scope.contextId,
           "wake: the partner's scope key and the same conversation");
@@ -1777,25 +1957,29 @@ void WakeTests()
     auto other = watch;
     other.contextId = "another-conversation";
     queued = g_queue.size();
-    Check(!OllamaChat_BridgeWake(other) && g_queue.size() == queued,
-          "wake: a watch of another conversation opens nothing");
+    Check(!Wakes(other) && g_queue.size() == queued, "wake: a watch of another conversation opens nothing");
     players[0].online = false;
-    Check(!OllamaChat_BridgeWake(watch) && g_queue.size() == queued, "wake: the bot gone, nothing opens");
+    Check(!Wakes(watch) && g_queue.size() == queued, "wake: the bot gone, nothing opens");
     players[0].online = true;
     players[2].online = false;
-    Check(!OllamaChat_BridgeWake(watch) && g_queue.size() == queued, "wake: the partner gone, nothing opens");
+    Check(!Wakes(watch) && g_queue.size() == queued, "wake: the partner gone, nothing opens");
     players[2].online = true;
 
     Check(BridgeSubmit(&players[0], &players[2], SRC_SAY_LOCAL, "Bot, wait for me.", true, "say-key"),
           "wake: an addressed say line admitted");
+    storeKnown = false;
+    Check(BridgeSubmit(&players[0], &players[2], SRC_SAY_LOCAL, "And now?", true, "say-key") &&
+              g_queue.back().request.bridgeTicket.request.input.who.unstored,
+          "WTR4b: a character outside the bot accounts says that nothing of it is stored");
+    storeKnown = true;
     auto sayWatch = watch;
     sayWatch.id = "watch-say";
     sayWatch.source = DispatchSource::Say;
     sayWatch.contextId = g_queue.back().request.bridgeTicket.scope.contextId;
     sayWatch.condition = WatchCondition::Time;
     queued = g_queue.size();
-    Check(OllamaChat_BridgeWake(sayWatch) && g_queue.size() == queued + 1 &&
-              g_queue.back().request.source == SRC_SAY_LOCAL && !g_queue.back().request.directAddress &&
+    Check(Wakes(sayWatch) && g_queue.size() == queued + 1 && g_queue.back().request.source == SRC_SAY_LOCAL &&
+              !g_queue.back().request.directAddress &&
               g_queue.back().request.bridgeTicket.request.input.text == "The time you meant to wait has passed.",
           "wake: a say conversation wakes too, unaddressed");
 
@@ -1841,7 +2025,7 @@ void CauseLineTests()
     watch.contextId = line.scope.contextId;
     watch.condition = WatchCondition::CombatEnd;
     watch.originUnixMs = line.request.input.originUnixMs;
-    Check(OllamaChat_BridgeWake(watch), "GR28a: the wake opens");
+    Check(Wakes(watch), "GR28a: the wake opens");
     say();
     Check(routed.size() == 2, "GR28a: an answer and the wake after it are both said");
 
@@ -1863,6 +2047,12 @@ void CauseLineTests()
     Check(!AdapterSubmit() && g_queue.empty() && apiCalls == g_GlobalMessagesPerMinute,
           "GR28a: the request over the ceiling never reaches the model");
     Check(rateBlockedCalls == 1, "GR28a: the refusal is counted");
+    unsigned const captures = factsCalls;
+    Check(OllamaChat_BridgeWake(watch) == WakeOutcome::NoMinute && rateBlockedCalls == 2 && factsCalls == captures,
+          "WTR4b: a wake at the ceiling reads nothing and may wait");
+    watch.ceiled = true;
+    Check(OllamaChat_BridgeWake(watch) == WakeOutcome::NoMinute && rateBlockedCalls == 2,
+          "WTR4b: a watch that waits is counted once");
 }
 
 // LC10: a reply over one chat line is two messages in order, and the whole reply is
@@ -3087,7 +3277,7 @@ void PlaceLineTests()
         watch.condition = OllamaBridge::WatchCondition::Time;
         watch.depth = 1;
         watch.originUnixMs = OllamaBridge::Now().unixMs;
-        Check(OllamaChat_BridgeWake(watch) && g_queue.back().request.source == at.source &&
+        Check(Wakes(watch) && g_queue.back().request.source == at.source &&
                   g_queue.back().request.channelName == at.place.name && g_queue.back().request.scopeKey == key &&
                   !std::ranges::count(g_queue.back().request.bridgeTicket.request.input.observations, at.line),
               "place: a wake speaks where the talk was, and nobody spoke");
@@ -3312,6 +3502,7 @@ int main()
         CauseLineTests();
         WakeTests();
         SilentTests();
+        WaitTests();
         SplitTests();
         DrainTest();
         AdapterTests();
@@ -3328,6 +3519,8 @@ int main()
         SideLineTests();
         g_queue.clear();
         g_done.clear();
+        OllamaDispatch_Stop();
+        Check(g_OllamaHttpStop, "WTR4b: a stop ends the workers' waits");
         Check(!OllamaBridge::DispatchSlot::Used(), "final no leaked slots");
         std::cout << checks << " dispatch bridge checks passed (production dispatcher and adapter; game/API doubles)\n";
         return 0;

@@ -131,17 +131,23 @@ private:
 
     bool Wait(bool write) const
     {
-        auto const remaining = _expires - std::chrono::steady_clock::now();
-        if (remaining <= std::chrono::steady_clock::duration::zero())
-            return false;
-        auto timeout = std::chrono::ceil<std::chrono::milliseconds>(remaining).count();
-        if (write)
-            timeout = std::min<int64_t>(timeout, 1000);
+        using namespace std::chrono;
+        auto const until = write ? std::min(_expires, steady_clock::now() + seconds(1)) : _expires;
         pollfd descriptor{};
         descriptor.fd = _socket;
         descriptor.events = write ? POLLOUT : POLLIN;
-        // Fail closed on an interrupted poll; never restart a stale wait budget.
-        return httplib::detail::poll_wrapper(&descriptor, 1, static_cast<int>(timeout)) > 0 && Alive();
+        // In slices, so that a stopping server is noticed.
+        while (!g_OllamaHttpStop)
+        {
+            auto const remaining = until - steady_clock::now();
+            if (remaining <= steady_clock::duration::zero())
+                return false;
+            auto const slice = std::min<int64_t>(ceil<milliseconds>(remaining).count(), 250);
+            // Fail closed on an interrupted poll.
+            if (int const ready = httplib::detail::poll_wrapper(&descriptor, 1, static_cast<int>(slice)))
+                return ready > 0 && Alive();
+        }
+        return false;
     }
 
     static bool Retry()

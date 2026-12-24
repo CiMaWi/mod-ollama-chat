@@ -114,12 +114,21 @@ bool WorldChannel::Activate()
     return true;
 }
 
+namespace
+{
+bool SamePlace(DispatchGuard const& captured, DispatchGuard const& current)
+{
+    return current.mapId == captured.mapId && current.instanceId == captured.instanceId && current.phaseMask &&
+           current.phaseMask == captured.phaseMask;
+}
+}  // namespace
+
 bool WorldChannel::Live(Binding const& binding) const
 {
     // The adapter's capture may erase its binding and invalidate the scope, so WorldPolicy is asked after it.
     DispatchGuard current;
     return _enabled && _selected == _world.Selected() && _observer && _observer(binding.ticket, current) &&
-           _world.Current(binding.ticket, _clock()) &&
+           _world.Current(binding.ticket, _clock()) && SamePlace(binding.guard, current) &&
            DispatchGuardCurrent(binding.ticket, binding.guard, current, _clock());
 }
 
@@ -459,13 +468,16 @@ bool DispatchGuardCurrent(WorldTicket const& ticket, DispatchGuard const& captur
         !captured.authority || !captured.perceptible || !captured.audienceOnline ||
         current.source == DispatchSource::Unsupported || current.source != captured.source ||
         current.place != captured.place || !current.speakerGuid || current.speakerGuid != captured.speakerGuid ||
-        current.speakerGuid != ticket.request.input.speakerGuid || current.mapId != captured.mapId ||
-        current.instanceId != captured.instanceId || !current.phaseMask || current.phaseMask != captured.phaseMask ||
-        current.audience != captured.audience || current.audience.empty() || current.audience.size() > 40 ||
+        current.speakerGuid != ticket.request.input.speakerGuid || current.audience != captured.audience ||
+        current.audience.empty() || current.audience.size() > 40 ||
         !std::is_sorted(current.audience.begin(), current.audience.end()) || current.audience.front() == 0 ||
         std::adjacent_find(current.audience.begin(), current.audience.end()) != current.audience.end() ||
         !std::binary_search(current.audience.begin(), current.audience.end(), current.speakerGuid) ||
         !std::binary_search(current.audience.begin(), current.audience.end(), ticket.request.botGuid))
+        return false;
+    bool const heardAround = current.source == DispatchSource::Say || current.source == DispatchSource::Yell ||
+                             current.source == DispatchSource::Party;
+    if (heardAround && !SamePlace(captured, current))
         return false;
     if (current.source == DispatchSource::Party)
         return current.groupGuid && current.groupGuid == captured.groupGuid && current.nonRaid && captured.nonRaid &&
