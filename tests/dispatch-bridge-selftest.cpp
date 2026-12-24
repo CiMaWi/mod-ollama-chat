@@ -3094,6 +3094,58 @@ void OpenLineTests()
     AdapterFixture();
 }
 
+// Groups-3 GC20: the note that the bot's question waits stands only in a line of a person of its group, while it waits
+void OpenQuestionTests()
+{
+    using namespace CompanyRules;
+    CompanyWishes::Board& board = CompanyWishes::Board::Instance();
+    WishNow const start{WishKind::StartRun, 1, 0};
+    auto const wish = [&board](WishNow const& now, uint32_t at)
+    {
+        board.NotePlan(11, 99, now, {}, false);
+        board.Tick(11, 99, at, false, {5, 10});
+    };
+    auto const noted = []
+    {
+        return !g_queue.empty() && std::ranges::count(g_queue.back().request.bridgeTicket.request.input.observations,
+                                                      BridgeTexts::Asked::OPEN) == 1;
+    };
+    auto const line = [&noted](ChatChannelSourceLocal source = SRC_PARTY_LOCAL)
+    {
+        g_queue.clear();
+        Check(AdapterSubmit(source), "open question: the line is taken");
+        return noted();
+    };
+
+    board.Forget(11);
+    AdapterFixture();
+    Check(!line(), "open question: no wish, no note");
+    wish(start, 1000);
+    Check(line() && line(SRC_WHISPER_LOCAL), "open question: a person of the group is told of it");
+    board.Answer(11, Word::Hold);
+    wish(start, 2000);
+    Check(line(), "open question: it still waits after a wait");
+    board.Answer(11, Word::Go);
+    wish(start, 3000);
+    Check(!line(), "open question: answered, no note");
+    board.Forget(11);
+    wish({WishKind::Errand, 0, 0}, 4000);
+    Check(!line(), "open question: a need of its own waits for no word");
+
+    board.Forget(11);
+    wish(start, 5000);
+    players[2].group = nullptr;
+    Check(!line(SRC_WHISPER_LOCAL), "open question: a person outside the group hears nothing of it");
+    AdapterFixture();
+    secondBot = true;
+    players[3].human = false;
+    g_queue.clear();
+    Check(BridgeSubmit(&players[3], &players[2], SRC_WHISPER_LOCAL, "Hello.", true, "scope") && !noted(),
+          "open question: another bot has no such question");
+    board.Forget(11);
+    AdapterFixture();
+}
+
 // LC27: guild chat and the built-in channels. The bots around and those the speaker talked with lately are asked about,
 // if they are in that guild or channel, and the answer goes there.
 void PlaceLineTests()
@@ -3516,6 +3568,7 @@ int main()
         ChainTests();
         OpenLineTests();
         PlaceLineTests();
+        OpenQuestionTests();
         SideLineTests();
         g_queue.clear();
         g_done.clear();
