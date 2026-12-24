@@ -46,8 +46,8 @@ All commands need `SEC_ADMINISTRATOR` and also work from the console without the
 
 - `.ollama reload`: reloads the module's configuration without a restart.
 - `.ollama status`: whether the bridge is configured or idle, dispatcher queue depth and workers, delivery and drop
-  counters, governor state (including why replies were suppressed), and the last error. Run this first when bots go
-  quiet.
+  counters, the answers lost by reason (their people were away until the deadline, left or changed), governor state
+  (including why replies were suppressed), and the last error. Run this first when bots go quiet.
 - `.ollama lab logout <botName>`: lab helper; logs one bot out through the holder that owns it.
 - `.ollama lab act <botName> <partnerName> <act> [<choice>]`: lab helper, console only; the bot runs one act with that
   player, a bot too, as its conversation partner.

@@ -175,6 +175,10 @@ bool OllamaChatConfigCommand::HandleOllamaStatusCommand(ChatHandler* handler)
                              (unsigned long long)dispatch.totalDelivered,
                              (unsigned long long)dispatch.totalFailed);
     handler->PSendSysMessage("Dropped: {} queue-full", (unsigned long long)dispatch.totalDroppedQueueFull);
+    std::string lost;
+    for (auto const& [reason, count] : dispatch.lostAnswers)
+        lost.append(lost.empty() ? "" : ", ").append(std::to_string(count)).append(" ").append(reason);
+    handler->PSendSysMessage("Answers lost: {}", lost.empty() ? "none" : lost);
 
     handler->PSendSysMessage("Governor: {} requests in the last minute, {} blocked by the rate",
                              OllamaChat_BridgeLinesLastMinute(), gov.blockedRate);

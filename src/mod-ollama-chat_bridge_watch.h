@@ -27,6 +27,7 @@ constexpr int64_t WatchScanMs = 500;       // Scan interval of the post-map-join
 constexpr int64_t WatchSettleMs = 1000;    // An observation counts only this long after arming.
 constexpr int64_t WatchDebounceMs = 2000;  // A condition must hold this long; a re-pull starts it again.
 constexpr int64_t WakeIntervalMs = 10000;  // At most one wake per bot in this window.
+constexpr int64_t WatchGraceMs = 30000;    // How long a time watch without a free minute waits past its time.
 constexpr uint8_t ActivityIdle = 0;        // ActivityCode of an idle or dead bot.
 
 enum class WatchCondition : uint8_t
@@ -42,6 +43,14 @@ enum class WatchOutcome : uint8_t
     Armed,
     Cleared,
     Rejected
+};
+
+// What came of a due watch's wake.
+enum class WakeOutcome : uint8_t
+{
+    Opened,
+    NoMinute,  // The minute's lines are taken: the watch waits for one.
+    Refused
 };
 
 inline bool ParseWatchCondition(std::string_view name, WatchCondition& condition)
@@ -121,6 +130,7 @@ struct Watch
     int64_t untilUnixMs = 0;
     int64_t untilSteadyMs = 0;
     int64_t holdsSinceMs = -1;  // Steady time of the first settled observation of the condition; -1 while not held.
+    bool ceiled = false;        // It was due while no minute was free.
 };
 
 struct WatchCounters
@@ -194,7 +204,8 @@ public:
 
     // One scan: read(watch, facts) once per watch. A watch whose condition held through the debounce, or whose time
     // came, leaves the table into due (a bot woken in the last WakeIntervalMs waits); one whose time passed first
-    // expires silently; one whose bot or partner is gone, or whose bot is in a battleground, is dropped.
+    // expires silently (one that found no free minute, WatchGraceMs after its time); one whose bot or
+    // partner is gone, or whose bot is in a battleground, is dropped.
     template <typename Read>
     void Scan(Clock now, Read&& read, std::vector<Watch>& due)
     {
@@ -219,10 +230,17 @@ public:
         }
     }
 
-    // After the caller tried to open a due watch's wake: fired, or dropped when no wake opened (capture failed).
-    void Woke(Watch const& watch, bool opened, Clock now)
+    // After the caller tried to open a due watch's wake: fired, back in the table without a free minute (the next scan
+    // finds it due again, unless its time passed), or dropped when no wake opened (capture failed).
+    void Woke(Watch watch, WakeOutcome outcome, Clock now)
     {
-        if (!opened)
+        if (outcome == WakeOutcome::NoMinute && Locate(watch.botGuid) == _watches.end())
+        {
+            watch.ceiled = true;
+            _watches.push_back(std::move(watch));
+            return;
+        }
+        if (outcome != WakeOutcome::Opened)
         {
             ++_counters.dropped;
             return;
@@ -285,7 +303,9 @@ private:
     {
         if (!ready)
             return Verdict::Drop;
-        bool const timeUp = now.steadyMs >= watch.untilSteadyMs || now.unixMs >= watch.untilUnixMs;
+        auto const passed = [&](int64_t ms)
+        { return now.steadyMs >= watch.untilSteadyMs + ms || now.unixMs >= watch.untilUnixMs + ms; };
+        bool const timeUp = passed(0);
         bool held = timeUp;
         if (watch.condition != WatchCondition::Time)
         {
@@ -299,6 +319,8 @@ private:
                 watch.holdsSinceMs = now.steadyMs;
             held = watch.holdsSinceMs >= 0 && now.steadyMs - watch.holdsSinceMs >= WatchDebounceMs;
         }
+        else if (watch.ceiled && passed(WatchGraceMs))
+            return Verdict::Expire;
         return held && !Waking(watch.botGuid) ? Verdict::Fire : Verdict::Keep;
     }
 

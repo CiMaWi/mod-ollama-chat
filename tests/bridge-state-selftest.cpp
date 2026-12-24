@@ -477,6 +477,11 @@ void FactsChecks()
         "crafts":[{"name":"Mining","rank":"expert"},{"name":"Blacksmithing","rank":"journeyman"}],
         "makes":[{"craft":"Blacksmithing","items":["Rough Sharpening Stone"]}],"standing":[{"faction":"Ironforge","word":"honoured"}],"guild":"Stonehearth"})"),
           "lc10: facts encoded with their keys, empty lists left out");
+    auto marked = InputWire(request)["facts"];
+    request.input.who.unstored = true;
+    marked["unstored"] = true;
+    Check(InputWire(request)["facts"] == marked, "WTR4b: a character the game stores nothing of is marked");
+    request.input.who.unstored = false;
     auto const dropped = [&request](auto&& spoil)
     {
         auto facts = FullFacts();
