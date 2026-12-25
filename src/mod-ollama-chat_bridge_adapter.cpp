@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "AcquaintanceMgr.h"
 #include "BridgeAbilities.h"
 #include "BridgeBotFacts.h"
 #include "BridgeBotState.h"
@@ -26,6 +27,7 @@
 #include "Player.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotMgr.h"
+#include "Random.h"
 #include "RecordWords.h"
 #include "SharedDefines.h"
 #include "StarterMgr.h"
@@ -760,6 +762,34 @@ bool ReadListener(Player* bot, Player* speaker, ChatChannelSourceLocal source, O
     return true;
 }
 
+// The online bot members a guild line is offered to (OllamaRouter::PickMembers), wherever they are.
+std::vector<Player*> GuildHearers(Player* speaker, std::string const& text, OllamaBridge::ChannelPlace const& place)
+{
+    Guild* guild = speaker->GetGuild();
+    if (!guild)
+        return {};
+
+    std::vector<OllamaRouter::Member> members;
+    auto read = [&](Player* member)
+    {
+        PlayerbotAI* ai = PlayerbotsMgr::instance().GetPlayerbotAI(member);
+        if (member == speaker || !ai || !ai->IsBotAI())
+            return;
+
+        members.push_back(
+            {member->GetGUID().GetRawValue(), member->GetName(),
+             AcquaintanceMgr::Instance().GetScore(speaker->GetGUID().GetCounter(), member->GetGUID().GetCounter()),
+             urand(0, 0xFFFF), SharesPlace(member, speaker, OllamaBridge::DispatchSource::Guild, place)});
+    };
+    guild->BroadcastWorker(read);
+
+    std::vector<Player*> hearers;
+    for (uint64_t guid : OllamaRouter::PickMembers(text, std::move(members)))
+        if (Player* bot = ObjectAccessor::FindConnectedPlayer(ObjectGuid(guid)))
+            hearers.push_back(bot);
+    return hearers;
+}
+
 // Those of the candidates who could answer the line, as many as the router takes. A crowd is not read whole: whom the
 // line names comes first, then the closest. A battleground's side gives one, so the line goes straight to it.
 std::vector<OllamaRouter::Listener> ReadListeners(Player* speaker, ChatChannelSourceLocal source,
@@ -943,6 +973,8 @@ ChatChannelSourceLocal StarterSource(StarterRules::Scope where)
             return SRC_WHISPER_LOCAL;
         case StarterRules::Scope::Yell:
             return SRC_YELL_LOCAL;
+        case StarterRules::Scope::Guild:
+            return SRC_GUILD_LOCAL;
         default:
             return SRC_SAY_LOCAL;
     }
@@ -1205,9 +1237,9 @@ void BridgeHeard(Player* speaker, ChatChannelSourceLocal source, uint32_t langua
                         : source == SRC_PARTY_LOCAL                       ? Where::Party
                         : isFar || origin == DispatchSource::Battleground ? Where::Channel
                                                                           : Where::Nearby;
-    std::vector<Player*> reached = bots;
-    // A guild's or channel's members are never walked: beside the bots around, those the speaker talked with lately.
-    if (isFar)
+    std::vector<Player*> reached = origin == DispatchSource::Guild ? GuildHearers(speaker, text, place) : bots;
+    // A channel's members are never walked: beside the bots around, those the speaker talked with lately.
+    if (origin == DispatchSource::Channel)
         for (BridgeBinding const& binding : g_bridgeBindings)
         {
             OllamaBridge::DispatchGuard const& guard = binding.view.guard;

@@ -114,6 +114,12 @@ void Scopes()
               pass.turns[2].where == Scope::Party && pass.turns[3].where == Scope::Whisper && pass.turns[4].bot == 1 &&
               pass.turns[4].where == Scope::Party,
           "scopes: each turn keeps its starter's scope, the asking kinds first");
+    Inbox hall;
+    Reader member;
+    hall.Push(7, Make(6, Kind::Loot, Scope::Guild, T0));
+    OllamaStarters::Pass const heard = Read(member, 7, hall.Since(7, 0), T0 + 1, 0, 8);
+    Check(heard.turns.size() == 1 && heard.turns[0].where == Scope::Guild && !OllamaStarters::Gathers(Scope::Guild),
+          "scopes: a guild starter is not gathered and keeps its scope");
     Check(pass.turns[0].cause == Sentence(Kind::Answer) + " Your answer: no gain.", "answer: the reply word");
     Check(pass.turns[1].cause == Sentence(Kind::Ask), "ask: the sentence alone");
     Check(pass.turns[2].cause == Sentence(Kind::Wish) + " What you want: errand.", "wish: its kind");
