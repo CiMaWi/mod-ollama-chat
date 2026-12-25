@@ -51,6 +51,10 @@ enum GuildRankRights : uint32_t
 struct Guild
 {
     bool HasRankRight(void const*, uint32_t) const { return true; }
+    template <class Do>
+    void BroadcastWorker(Do&) const
+    {
+    }
 };
 struct Unit
 {

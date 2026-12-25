@@ -91,6 +91,8 @@ struct Guild
     {
         return (member->guildRights & right) != 0;
     }
+    template <class Do>
+    void BroadcastWorker(Do& act) const;
 };
 struct Unit
 {
@@ -227,7 +229,15 @@ namespace
 Player players[70];
 Group party;
 PlayerbotAI gameAI;
+std::vector<Player*> guildOnline;  // Whom a guild line's broadcast walks.
+std::vector<Player*> guildFar;     // Of them, those not around the speaker.
 }  // namespace
+template <class Do>
+void Guild::BroadcastWorker(Do& act) const
+{
+    for (Player* member : guildOnline)
+        act(member);
+}
 struct ObjectAccessor
 {
     static Player* FindConnectedPlayer(ObjectGuid guid)
@@ -2345,6 +2355,7 @@ void ChainTests()
     Check(rateBlockedCalls == 1, "chain: and that is counted");
     fixture();
     players[0].guild = players[2].guild = players[3].guild = players[4].guild = 7;
+    guildOnline = {&players[0], &players[2], &players[3], &players[4]};
     heard(SRC_GUILD_LOCAL, line);
     {
         Completion done = Finish();
@@ -3175,10 +3186,20 @@ void PlaceLineTests()
             channels[0].members.push_back(player.guid);
         }
         guildCalls = 0;
+        guildFar.clear();
         routerAsked.clear();
         routerThreads.clear();
         throwRouter = false;
         routerResult = {true, {}, {}};
+    };
+    // Those around are the guild's online members too, beside the ones far away.
+    auto const hears = [](Player* speaker, ChatChannelSourceLocal source, uint32_t language, std::string const& line,
+                          std::vector<Player*> const& around, ChannelPlace const& place = {})
+    {
+        guildOnline = around;
+        guildOnline.push_back(speaker);
+        guildOnline.insert(guildOnline.end(), guildFar.begin(), guildFar.end());
+        BridgeHeard(speaker, source, language, line, around, place);
     };
     auto const asked = []
     {
@@ -3214,7 +3235,7 @@ void PlaceLineTests()
         fixture();
         players[4].distance = 90;  // Far beyond a say: no matter here.
         routerResult.picks = {{55, "open_invitation"}};
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, three, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, three, at.place);
         Check(asked() == Guids{11, 44, 55}, "place: one question lists those around who are in it");
         std::string const key = BridgeWakeScopeKey(&players[2], at.source, at.place);
         Check(key == (guild ? "g5" : at.place.name + ':' + std::to_string(at.place.id)) && g_routedLines.Has(key),
@@ -3246,42 +3267,43 @@ void PlaceLineTests()
         fixture();
         players[3].guild = 6;
         leaves(channels[0], 44);
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, three, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, three, at.place);
         Check(asked() == Guids{11, 55}, "place: a bot of another guild or off the channel is no listener");
         fixture();
         players[3].team = 1;
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, three, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, three, at.place);
         Check(asked() == Guids{11, 55}, "place: nor is the other side");
         fixture();
         players[0].guild = players[3].guild = 0;
         leaves(channels[0], 11);
         leaves(channels[0], 44);
-        BridgeHeard(&players[2], at.source, LANG_COMMON, "Hello, Person3.", three, at.place);
+        hears(&players[2], at.source, LANG_COMMON, "Hello, Person3.", three, at.place);
         Check(g_queue.size() == 1 && !g_queue[0].route && g_queue[0].request.botGuid == 55 &&
                   g_queue[0].request.channelName == at.place.name,
               "place: the only listener gets the line, with its channel");
         fixture();
         players[2].guild = 0;
         leaves(channels[0], 33);
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, three, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, three, at.place);
         Check(g_queue.empty(), "place: a speaker outside it reaches nobody");
 
-        // Whom the speaker talked with lately is asked about wherever it is, once, and only by this speaker's talks
+        // Whom the speaker talked with lately, or an online guild member, is asked about wherever it is, once
         fixture();
         players[5].map = 0;
+        guildFar = {&players[5]};
         Check(BridgeSubmit(&players[5], &players[2], SRC_WHISPER_LOCAL, "Hello.", true, "scope") &&
                   BridgeSubmit(&players[3], &players[2], SRC_WHISPER_LOCAL, "Hello.", true, "scope") &&
                   BridgeSubmit(&players[6], &players[1], SRC_WHISPER_LOCAL, "Hello.", true, "scope"),
               "place: talk fixture");
         g_queue.clear();
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, three, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, three, at.place);
         Guids listed = asked();
         std::ranges::sort(listed);
         Check(listed == Guids{11, 44, 55, 66}, "place: who talked with the speaker is listed from afar, once");
         g_queue.clear();
         players[5].guild = 0;
         leaves(channels[0], 66);
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, three, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, three, at.place);
         Check(asked().size() == 3, "place: unless it is not in it");
 
         // The bound
@@ -3290,7 +3312,7 @@ void PlaceLineTests()
         for (std::size_t i = 3; i < 43; ++i)
             crowd.push_back(&players[i]);
         listenersRead = 0;
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, crowd, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, crowd, at.place);
         Check(asked().size() == OllamaRouter::MaxListeners && listenersRead == OllamaRouter::MaxListeners,
               "place: at most twelve of a crowd are listed and read");
         fixture();
@@ -3300,14 +3322,14 @@ void PlaceLineTests()
             leaves(channels[0], bot->guid);
         }
         findCalls = 0;
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, crowd, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, crowd, at.place);
         Check(g_queue.empty() && !findCalls, "place: who is not in it costs no capture");
 
         // Who leaves while the model thinks does not answer
         for (uint64_t const gone : {uint64_t(11), uint64_t(33)})
         {
             fixture();
-            BridgeHeard(&players[2], at.source, LANG_COMMON, text, {&players[0]}, at.place);
+            hears(&players[2], at.source, LANG_COMMON, text, {&players[0]}, at.place);
             Check(g_queue.size() == 1, "place: late fixture");
             players[gone / 11 - 1].guild = 6;
             leaves(channels[0], gone);
@@ -3318,7 +3340,7 @@ void PlaceLineTests()
 
         // A watch armed there wakes there
         fixture();
-        BridgeHeard(&players[2], at.source, LANG_COMMON, text, {&players[0]}, at.place);
+        hears(&players[2], at.source, LANG_COMMON, text, {&players[0]}, at.place);
         OllamaBridge::Watch watch;
         watch.id = "watch-place";
         watch.botGuid = 11;
@@ -3339,11 +3361,11 @@ void PlaceLineTests()
     fixture();
     players[3].guildRights = GR_RIGHT_GCHATSPEAK;
     players[4].guildRights = GR_RIGHT_GCHATLISTEN;
-    BridgeHeard(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
+    hears(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
     Check(asked() == Guids{11, 55}, "place: a bot whose rank may not listen to guild chat is no listener");
     fixture();
     players[2].guildRights = GR_RIGHT_GCHATLISTEN;
-    BridgeHeard(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
+    hears(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
     Check(g_queue.empty(), "place: a speaker whose rank may not speak there reaches nobody");
 
     // A failed answer: the outage line is for whoever the line names, by itself or by the router, never for an only
@@ -3363,16 +3385,16 @@ void PlaceLineTests()
                                         {SRC_GENERAL_LOCAL, westfall}})
     {
         fixture();
-        BridgeHeard(&players[2], source, LANG_COMMON, text, {&players[3]}, place);
+        hears(&players[2], source, LANG_COMMON, text, {&players[3]}, place);
         Check(g_queue.size() == 1 && g_queue[0].request.directAddress && !failed(source, place) && !routeCalls,
               "outage: the only listener of an open line stays silent");
         fixture();
         std::string const named = "Well, " + players[3].GetName() + "?";
-        BridgeHeard(&players[2], source, LANG_COMMON, named, {&players[3]}, place);
+        hears(&players[2], source, LANG_COMMON, named, {&players[3]}, place);
         Check(g_queue.size() == 1 && failed(source, place), "outage: a named bot says it");
         fixture();
         routerResult.picks = {{44, "addressed"}};
-        BridgeHeard(&players[2], source, LANG_COMMON, text, three, place);
+        hears(&players[2], source, LANG_COMMON, text, three, place);
         run();
         OllamaBotRandomChatter::Tick();
         Check(g_queue.size() == 1 && failed(source, place), "outage: a bot the router found addressed says it");
@@ -3381,35 +3403,35 @@ void PlaceLineTests()
     // Languages: a channel line has one, guild chat none
     fixture();
     players[4].tongue = 111;
-    BridgeHeard(&players[2], SRC_GENERAL_LOCAL, LANG_DWARVISH, text, three, westfall);
+    hears(&players[2], SRC_GENERAL_LOCAL, LANG_DWARVISH, text, three, westfall);
     Check(g_queue.size() == 1 && !g_queue[0].route && g_queue[0].request.botGuid == 55,
           "place: who does not understand a channel line is no listener");
     fixture();
-    BridgeHeard(&players[2], SRC_GUILD_LOCAL, LANG_DWARVISH, text, three);
+    hears(&players[2], SRC_GUILD_LOCAL, LANG_DWARVISH, text, three);
     Check(asked().size() == 3, "place: everyone understands guild chat");
     fixture();
     for (Player& player : players)
         player.guild = 0;
-    BridgeHeard(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
+    hears(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
     Check(g_queue.empty(), "place: to have no guild is no common guild");
 
     // The switch, the channel of the same id in another zone, and a line without its channel or its reason
     fixture();
     g_DisableForGuild = true;
-    BridgeHeard(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
+    hears(&players[2], SRC_GUILD_LOCAL, LANG_COMMON, text, three);
     Check(g_queue.empty(), "place: the switch for guild chat silences it");
-    BridgeHeard(&players[2], SRC_GENERAL_LOCAL, LANG_COMMON, text, three, westfall);
+    hears(&players[2], SRC_GENERAL_LOCAL, LANG_COMMON, text, three, westfall);
     Check(asked().size() == 3, "place: and no channel");
     fixture();
-    BridgeHeard(&players[2], SRC_GENERAL_LOCAL, LANG_COMMON, text, {&players[0]}, westfall);
+    hears(&players[2], SRC_GENERAL_LOCAL, LANG_COMMON, text, {&players[0]}, westfall);
     std::string const revision = g_bridgeBindings.at(0).view.guard.scope.contextRevision;
     channels[1].members = channels[0].members;
-    BridgeHeard(&players[2], SRC_GENERAL_LOCAL, LANG_COMMON, text, {&players[0]},
+    hears(&players[2], SRC_GENERAL_LOCAL, LANG_COMMON, text, {&players[0]},
                 {GENERAL_CHANNEL, "General - Duskwood"});
     Check(g_bridgeBindings.size() == 1 && g_bridgeBindings[0].view.guard.scope.contextRevision != revision &&
               g_queue.back().request.channelName == "General - Duskwood",
           "place: another zone's channel is another talk");
-    BridgeHeard(&players[2], SRC_GENERAL_LOCAL, LANG_COMMON, text, {&players[0]},
+    hears(&players[2], SRC_GENERAL_LOCAL, LANG_COMMON, text, {&players[0]},
                 {TRADE_CHANNEL, "General - Duskwood"});
     Check(g_bridgeBindings.size() == 2, "place: another channel stands beside it");
     fixture();
