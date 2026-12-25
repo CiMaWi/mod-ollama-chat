@@ -60,10 +60,11 @@ OllamaChat.Bridge.Token =
 #                  world thread's filtered result in the reply (wire: hub bridge/game/README.md).
 #                  Other peers, wrong tokens and bodies over 65536 bytes are refused before the body
 #                  is read; nothing from a request is logged. Valid ports are 1024-65535; another value
-#                  logs one warning and leaves the listener closed. On Windows SO_REUSEADDR lets a second
-#                  worldserver bind the same port silently, so give each instance with the channel
-#                  enabled its own ChannelPort. A reload restarts it only when the port or the token
-#                  changed. Give the bridge the same port.
+#                  logs one warning and leaves the listener closed. A port already in use is refused: a
+#                  second worldserver with the same port logs that it could not bind and runs on without
+#                  the listener, so give each instance with the channel enabled its own ChannelPort.
+#                  A reload restarts it only when the port or the token changed. Give the bridge the
+#                  same port.
 #     Default:     18732
 OllamaChat.Bridge.ChannelPort = 18732
 
