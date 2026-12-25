@@ -228,6 +228,16 @@ bool ChannelListener::StartLocked(uint32_t port, std::string token)
     Run* const current = run.get();
     auto& server = run->server;
     server.set_address_family(AF_INET);
+    // One port, one listener: httplib's default option lets a second server bind a port in use.
+    server.set_socket_options(
+        [](socket_t sock)
+        {
+#ifdef _WIN32
+            httplib::detail::set_socket_opt(sock, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, 1);
+#else
+            httplib::detail::set_socket_opt(sock, SOL_SOCKET, SO_REUSEADDR, 1);
+#endif
+        });
     server.set_tcp_nodelay(true);
     server.set_keep_alive_max_count(1);  // One exchange per connection; every reply says Connection: close.
     server.set_keep_alive_timeout(IoTimeoutSec);

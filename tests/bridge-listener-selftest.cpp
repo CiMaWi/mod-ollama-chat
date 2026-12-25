@@ -72,7 +72,7 @@ in_addr Loopback()
 }
 
 // A port of its own for every call, below the range the system hands out (from 49152): a port the system gave to a
-// probe can go to another case at once, and on Windows both listeners then bind it (httplib sets SO_REUSEADDR).
+// probe can go to another case at once, before its listener has bound it.
 uint16_t FreePort()
 {
     static std::atomic<uint32_t> next{GetCurrentProcessId() * 64};
@@ -409,6 +409,40 @@ void PureRules()
               ListenerStatus(ChannelError::Duplicate) == 409 && ListenerStatus(ChannelError::Capacity) == 429 &&
               ListenerStatus(ChannelError::Closed) == 410 && ListenerStatus(ChannelError::Unknown) == 400,
           "one ChannelError to status table");
+}
+
+// One port, one listener: a second one is refused, and a freed port binds again at once.
+void UsedPort()
+{
+    Harness first;
+    Harness second(false);
+    uint16_t const port = first.port;
+    Check(!second.listener.Configure(true, port, Token) && !second.listener.Running() &&
+              second.Logged("could not bind"),
+          "a used port is refused");
+    std::string const request = Http("GET", "/v1/channel/x", "");
+    Check(Error(Exchange(port, request), 401, "unauthorized"), "the first listener still answers");
+    // This client reads its answer and keeps the connection open across the stop.
+    SOCKET const held = ConnectTo(Loopback(), port, 3000);
+    Check(held != INVALID_SOCKET, "a client connects");
+    DWORD const timeoutMs = 9000;
+    setsockopt(held, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<char const*>(&timeoutMs), sizeof(timeoutMs));
+    Check(send(held, request.data(), static_cast<int>(request.size()), 0) == static_cast<int>(request.size()),
+          "the client sends its request");
+    std::string raw;
+    char buffer[4096];
+    for (int n = 0; (n = recv(held, buffer, sizeof(buffer), 0)) > 0;)
+        raw.append(buffer, static_cast<std::size_t>(n));
+    Check(raw.rfind("HTTP/1.1 401", 0) == 0, "the held client is answered");
+    first.listener.Stop();
+    Check(second.listener.Configure(true, port, Token) && second.listener.Running(), "a freed port binds again");
+    Check(Error(Exchange(port, request), 401, "unauthorized"), "the second listener answers");
+    closesocket(held);
+    for (int i = 0; i < 50; ++i)
+    {
+        second.listener.Stop();
+        Check(second.listener.Configure(true, port, Token), "every restart on the same port starts");
+    }
 }
 
 void Configuration()
@@ -828,6 +862,7 @@ int main()
         }
         MailboxSlots();
         Shutdown();
+        UsedPort();
         RealChannel();
         slowLoris.get();
         neverTicks.get();
