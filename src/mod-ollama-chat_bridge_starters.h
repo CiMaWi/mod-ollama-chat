@@ -113,7 +113,7 @@ inline std::string Cause(StarterRules::Entry const& entry)
     if (index >= StarterRules::KIND_COUNT)
         return {};
 
-    if (entry.StarterKind == StarterRules::Kind::Suggest)
+    if (entry.StarterKind == StarterRules::Kind::Suggest || entry.StarterKind == StarterRules::Kind::Answer)
         if (BridgeTexts::Starters::DetailSentence const* own = BridgeTexts::Starters::SentenceOf(entry.Detail))
             return own->Sentence;
 

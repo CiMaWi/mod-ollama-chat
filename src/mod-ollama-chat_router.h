@@ -120,6 +120,31 @@ inline std::size_t NameAt(std::string_view line, std::string_view name)
     }
 }
 
+// An online bot member of the guild a line was said in.
+struct Member
+{
+    uint64_t guid = 0;
+    std::string name;
+    uint32_t score = 0;  // How well it knows the speaker.
+    uint32_t draw = 0;
+    bool mayListen = false;
+};
+
+// The members a guild line is offered to, at most MaxListeners of those who may hear it: whom the line names, in the
+// order of the names, then those who know the speaker best, then by the draw.
+inline std::vector<uint64_t> PickMembers(std::string_view line, std::vector<Member> members)
+{
+    std::erase_if(members, [](Member const& member) { return !member.mayListen; });
+    auto const order = [line](Member const& member)
+    { return std::make_tuple(NameAt(line, member.name), ~member.score, member.draw, member.guid); };
+    std::sort(members.begin(), members.end(),
+              [&order](Member const& left, Member const& right) { return order(left) < order(right); });
+    std::vector<uint64_t> picked;
+    for (std::size_t i = 0; i < members.size() && i < MaxListeners; ++i)
+        picked.push_back(members[i].guid);
+    return picked;
+}
+
 // The order in which a crowd is read, so that the first MaxListeners who can answer are the right ones: whom the line
 // names, in the order of the names, then the closest.
 inline void Rank(std::string_view line, std::vector<Listener>& listeners)

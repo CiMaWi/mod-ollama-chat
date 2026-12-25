@@ -361,6 +361,22 @@ void SideTests()
         Check(side.front().guid == row.first && side.size() == 3, row.what);
     }
 }
+
+void MemberTests()
+{
+    std::vector<Member> members;
+    for (uint64_t i = 1; i <= 40; ++i)
+        members.push_back({i, "Bot" + std::to_string(i), 0, static_cast<uint32_t>(100 - i), true});
+    members[29].score = 5;
+    members[30].score = 9;
+    std::vector<uint64_t> picked = PickMembers("Bot7, are you there?", members);
+    Check(picked.size() == MaxListeners && picked[0] == 7 && picked[1] == 31 && picked[2] == 30 && picked[3] == 40,
+          "40 members give twelve: the named, then who knows the speaker best, then the draw");
+    members[6].mayListen = false;
+    picked = PickMembers("Bot7, are you there?", members);
+    Check(picked.size() == MaxListeners && std::find(picked.begin(), picked.end(), 7) == picked.end(),
+          "a member without the right to listen is none, though named");
+}
 }  // namespace
 
 int main()
@@ -371,6 +387,7 @@ int main()
         SideTests();
         NameTests();
         BoundTests();
+        MemberTests();
         WaitingTests();
         BuildTests();
         AnswerTests();
