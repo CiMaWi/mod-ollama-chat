@@ -610,6 +610,7 @@ void MailboxSlots()
     Harness h;
     std::size_t const calls = WorldChannel::MaxPackets;
     std::vector<std::future<Reply>> replies;
+    Steady::time_point const start = Steady::now();
     for (std::size_t i = 0; i < calls; ++i)
         replies.push_back(std::async(std::launch::async,
                                      [&h, i] { return Post(h.port, "gen-" + std::to_string(i), Envelope(5000)); }));
@@ -620,6 +621,7 @@ void MailboxSlots()
     std::size_t answered = 0;
     for (auto& reply : replies)
         answered += reply.get().status == 200 ? 1 : 0;
+    std::cout << "MailboxSlots " << Since(start) << " ms\n";
     Check(answered == calls, "every call of a full mailbox is answered 200");
 }
 
