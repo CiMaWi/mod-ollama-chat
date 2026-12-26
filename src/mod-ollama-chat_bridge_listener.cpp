@@ -1,8 +1,11 @@
 #include "mod-ollama-chat_bridge_listener.h"
 
-// Same rename as mod-ollama-chat_httpclient.cpp (identical header text in both TUs, so ODR-safe): other modules
-// bundle other cpp-httplib versions into the same monolithic `modules` static library.
+// Same rename as mod-ollama-chat_httpclient.cpp: other modules bundle other cpp-httplib versions into the same
+// monolithic `modules` static library. The two TUs differ only in the backlog below, which only Server reads and
+// only this TU instantiates, so ODR-safe.
 #define httplib ollamachat_httplib
+// The library's 5 drops callers that connect at once; this holds the 64 workers plus the 64 queued.
+#define CPPHTTPLIB_LISTEN_BACKLOG 128
 #include <algorithm>
 #include <array>
 #include <chrono>
